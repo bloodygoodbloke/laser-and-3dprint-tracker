@@ -9,13 +9,16 @@ const { inspectDatabase } = require("./workspace-migration-preflight.js");
 
 const migrations = path.join(__dirname, "../backend/prisma/migrations");
 const cli = path.join(__dirname, "workspace-migration-preflight.js");
+const ownershipMigration = "20261212120000_add_initial_workspace_ownership";
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "makerflow-preflight-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const filename = path.join(dir, "test.db");
   const db = new DatabaseSync(filename);
-  for (const entry of fs.readdirSync(migrations, { withFileTypes: true }).filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of fs.readdirSync(migrations, { withFileTypes: true })
+    .filter((item) => item.isDirectory() && item.name !== ownershipMigration)
+    .sort((a, b) => a.name.localeCompare(b.name))) {
     db.exec(fs.readFileSync(path.join(migrations, entry.name, "migration.sql"), "utf8"));
   }
   return { dir, filename, db };
