@@ -75,6 +75,17 @@ Other business names and email addresses have no schema-level uniqueness today; 
 
 For rollback, prefer a forward fix. Before any new writes, restore the verified database snapshot **and matching file snapshot**, then redeploy the compatible prior application. After writes resume, restoring the snapshot loses later changes: stop writes, preserve the current database and files, and reconcile or recover those changes explicitly. Never roll back to the unscoped application once independent workspaces exist; it can expose or overwrite their data. A successful migration alone is not proof of isolation.
 
+### Legacy database preflight
+
+Run the read-only preflight on an offline, consistent copy of the SQLite database, using the repository's Node version:
+
+```bash
+node scripts/workspace-migration-preflight.js /absolute/path/to/snapshot.db
+node --test scripts/workspace-migration-preflight.test.js
+```
+
+It reports table counts, foreign-key violations, job file-reference counts and shared paths. Exit code 1 indicates blockers (zero or multiple workspaces, multiple billing settings, broken foreign keys, or business ownership columns already present); exit code 2 indicates a usage, database or schema error. It does not choose a workspace, modify data, validate storage contents or establish migration safety. Verify the intended owner and files separately, and repeat the checks against a fresh consistent snapshot after stopping writers. Existing APIs still leave new records unowned; the migration and isolation work are not implemented.
+
 ## Settings
 
 | Variable | Purpose |
