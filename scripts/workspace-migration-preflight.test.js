@@ -56,6 +56,57 @@ test("requires an operator to resolve a missing workspace", (t) => {
   assert.equal(report.blockers.length, 1);
 });
 
+test("checks the expected workspace and sole owner without changing data", (t) => {
+  const { filename, db } = fixture(t);
+  db.exec(`
+    UPDATE "Workspace" SET name = 'Workshop';
+    INSERT INTO "User" ("id", "subject", "email") VALUES ('user', 'subject', 'owner@example.test');
+    INSERT INTO "Membership" ("id", "userId", "workspaceId", "role")
+      SELECT 'member', 'user', id, 'Owner' FROM "Workspace";
+  `);
+  db.close();
+  const before = fs.readFileSync(filename);
+  const expected = { workspaceName: "Workshop", ownerEmail: " OWNER@EXAMPLE.TEST " };
+  assert.deepEqual(inspectDatabase(filename, expected).blockers, []);
+  assert.equal(spawnSync(process.execPath, [cli, filename, "Workshop", "OWNER@EXAMPLE.TEST"]).status, 0);
+  assert.deepEqual(fs.readFileSync(filename), before);
+  assert.match(inspectDatabase(filename, { ...expected, workspaceName: "Other" }).blockers[0], /workspace name/);
+  assert.match(inspectDatabase(filename, { ...expected, ownerEmail: "other@example.test" }).blockers[0], /expected owner/);
+});
+
+test("blocks ambiguous identities, wrong roles, extra memberships and invitations", (t) => {
+  const { filename, db } = fixture(t);
+  db.exec(`
+    INSERT INTO "User" ("id", "subject", "email") VALUES ('one', 'one', 'owner@example.test'), ('two', 'two', 'OWNER@example.test');
+    INSERT INTO "Membership" ("id", "userId", "workspaceId", "role")
+      SELECT 'one', 'one', id, 'Staff' FROM "Workspace";
+    INSERT INTO "Invite" ("id", "email", "workspaceId") SELECT 'invite', 'invite@example.test', id FROM "Workspace";
+  `);
+  db.close();
+  const expected = { workspaceName: "My Workshop", ownerEmail: "owner@example.test" };
+  let report = inspectDatabase(filename, expected);
+  assert.match(report.blockers.join(" "), /expected owner/);
+  assert.match(report.blockers.join(" "), /outstanding invitations/);
+  const update = new DatabaseSync(filename);
+  update.exec(`
+    DELETE FROM "Invite";
+    DELETE FROM "User" WHERE id = 'two';
+  `);
+  update.close();
+  report = inspectDatabase(filename, expected);
+  assert.match(report.blockers.join(" "), /expected owner/);
+  const secondUpdate = new DatabaseSync(filename);
+  secondUpdate.exec(`
+    UPDATE "Membership" SET role = 'Owner';
+    INSERT INTO "User" ("id", "subject", "email") VALUES ('two', 'two', 'other@example.test');
+    INSERT INTO "Membership" ("id", "userId", "workspaceId", "role")
+      SELECT 'two', 'two', id, 'Staff' FROM "Workspace";
+  `);
+  secondUpdate.close();
+  report = inspectDatabase(filename, expected);
+  assert.match(report.blockers.join(" "), /exactly one membership/);
+});
+
 test("reports ambiguous workspaces, duplicate settings and broken references", (t) => {
   const { filename, db } = fixture(t);
   db.exec(`
@@ -83,4 +134,5 @@ test("missing and incompatible databases fail without creating files", (t) => {
   new DatabaseSync(empty).close();
   assert.equal(spawnSync(process.execPath, [cli, empty], { encoding: "utf8" }).status, 2);
   assert.equal(spawnSync(process.execPath, [cli], { encoding: "utf8" }).status, 2);
+  assert.equal(spawnSync(process.execPath, [cli, empty, "", "owner@example.test"], { encoding: "utf8" }).status, 2);
 });

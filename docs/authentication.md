@@ -86,6 +86,14 @@ node --test scripts/workspace-migration-preflight.test.js
 
 It reports table counts, foreign-key violations, job file-reference counts and shared paths. Exit code 1 indicates blockers (zero or multiple workspaces, multiple billing settings, broken foreign keys, or business ownership columns already present); exit code 2 indicates a usage, database or schema error. It does not choose a workspace, modify data, validate storage contents or establish migration safety. Verify the intended owner and files separately, and repeat the checks against a fresh consistent snapshot after stopping writers. Existing APIs still leave new records unowned; the migration and isolation work are not implemented.
 
+For an installation expected to have exactly one member and no invitations, optionally provide the expected workspace name and owner sign-in email as two additional arguments:
+
+```bash
+node scripts/workspace-migration-preflight.js /absolute/path/to/snapshot.db "Workspace name" "owner@example.com"
+```
+
+This also blocks on a name mismatch, an absent, ambiguous or non-Owner membership, extra memberships or outstanding invitations. Email matching is case-insensitive, but an email match alone does not verify the Entra subject: confirm the identity independently. Command-line arguments may be visible in shell history and process listings. This check neither renames the workspace nor changes access.
+
 ## Settings
 
 | Variable | Purpose |
