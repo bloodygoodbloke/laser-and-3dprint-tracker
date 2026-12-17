@@ -7,7 +7,7 @@ The backend requires a signed-in user for everything except `GET /api/health` an
 - Sign-in is handled by Microsoft Entra (a separate MakerFlow email and password account at launch; Google, Apple and others are tracked in #35). The browser sends the token as `Authorization: Bearer <token>`; the backend verifies the signature, issuer and audience, then maps the user to a workspace.
 - Access is by invitation or approval. A first-time sign-in with no matching invite gets `403` until one exists. Add a row to the `Invite` table (email, workspaceId, role) to let someone in; it is consumed on their first sign-in.
 - Emails in `SUPER_ADMIN_EMAILS` are super admins: on first sign-in they become `Owner` of the first workspace and get **Admin > User access**. This is set on the server only, so it cannot be changed from the app. Emails in `OWNER_EMAILS` also become `Owner` on first sign-in, without super admin rights.
-- All existing data belongs to the first workspace. Its ID is randomly generated and is shown in **Billing**.
+- The additive workspace migration backfills existing business records to the one existing workspace. The workspace ID is shown in **Billing**, but API, file and backup isolation is not yet enforced.
 - **Admin > User access** (super admin only) lists people waiting for approval, open invitations and current users. You can invite by email, approve a waiting user, cancel an invite and remove access.
 - The sign-in page shows only the MakerFlow logo; business name and logo are workspace settings and appear after sign-in. Signed-in users have a **Log out** button in the header.
 - If the Entra settings are missing the protected routes return `503` (fail closed). `AUTH_DISABLED=true` skips authentication and is ignored when `NODE_ENV=production`.
@@ -21,6 +21,82 @@ The backend requires a signed-in user for everything except `GET /api/health` an
 - Keep at least one configured super admin with an Owner membership. If all super admins are Staff, an operator with database access must restore an Owner membership before access management can be used again.
 - Membership roles other than `Owner` and `Staff` are rejected. New privileged routes must apply an explicit permission check; placing a route behind authentication alone is not sufficient.
 - Workshop data is not yet isolated by workspace. Until #36 is implemented, backups and other workshop APIs operate on the shared data.
+
+## Tenant inventory and migration design (issue #80)
+
+This section describes the intended migration, not an implemented security boundary. Do not onboard independent customers into the same deployment until the data, file and operation isolation work and two-workspace tests are complete. Existing workspace records and memberships alone do not isolate data.
+
+### Data ownership
+
+| Data | Current relationships and intended ownership |
+| --- | --- |
+| `Workspace` | Tenant boundary; its ID remains stable. |
+| `User` | Global identity keyed by token subject; a user may have memberships in multiple workspaces. |
+| `Membership`, `Invite` | Workspace-owned access records. Membership links a user and workspace; invitations must be independently scoped to each workspace. Pending users without a membership are global identities, not a workspace's user list. |
+| `BillingSetting` | Workspace-owned business, theme, pricing and machine electricity settings; intended as at most one settings record per workspace. Existing duplicate rows require explicit reconciliation before adding that constraint. |
+| `Customer`, `Material`, `Supplier`, `EstimateTemplate` | Workspace-owned records. `Job.customer`, `MaterialPurchase.materialName` and similar name fields are strings rather than foreign keys; do not infer ownership by matching names. |
+| `Job` | Workspace-owned job, queue, quote, invoice, source-image metadata and file reference. Its materials and cost belong to the same workspace. |
+| `JobMaterial` | Links a job and material; both ends and the link must have the same workspace. |
+| `JobCost` | Belongs to one job and its workspace. |
+| `MaterialPurchase` | Belongs to a supplier and its workspace. |
+| `BillingAuditLog` | Workspace-owned history; `entityType` and `entityId` are not database relations and may refer to a deleted entity. Retain ownership independently of the referenced record. |
+| `BambuDevice` | Workspace-owned device and its telemetry, inventory and maintenance data. |
+| `BambuMachineStatus`, `BambuEvent`, `BambuUsageLog`, `BambuFailureLog` | Belong to a device; their optional job reference, if present, must belong to the same workspace as the device. |
+| `BambuSpoolInventory`, `BambuMaintenancePrediction` | Belong to a device and its workspace. |
+| Uploaded files | Stored separately in local or Azure storage; `Job.filePath` is a reference, not an ownership check. File access and deletion must authorize the owning workspace, including legacy paths and any shared references. |
+| Backups, exports and reports | JSON backups currently contain business records and file references, not file contents or access records. Reports are derived from business data. All must be scoped to the authorized workspace, including reconciliation and legacy import/restore paths. |
+
+No background worker or scheduler is present in `backend/src`; any future or externally scheduled work must carry a workspace context. Device telemetry and MakerWorld integrations must also operate only on the authorized workspace's records. The current super-admin access listing includes global users, and requires separate isolation review.
+
+### Intended constraints
+
+Keep all existing primary IDs stable and globally unique; possession of an ID must never grant access. Add a required workspace foreign key to each business and telemetry table, including dependent tables. Use workspace-aware foreign keys or equivalent database-enforced constraints so job/material, job/cost, supplier/purchase and device/telemetry/job relationships cannot cross workspaces. Scope reads, writes and relationship validation using verified server-side membership; a client-selected workspace is only a selection, not authorization.
+
+| Current unique key | Intended treatment at isolation cutover |
+| --- | --- |
+| `Job.jobNumber` | Replace with `(workspaceId, jobNumber)` and scope number allocation, retry, imports and restores to the workspace. Check legacy values before migration. |
+| `BambuDevice.serial` | Replace with `(workspaceId, serial)` so separate customers can register their own devices; device integrations must resolve serials within a workspace. |
+| `Invite.email` | Replace with `(workspaceId, email)` using consistent normalized email handling; invitation acceptance must identify the intended workspace without moving or consuming another workspace's invite. |
+| `User.subject` | Retain global uniqueness for identity; validate the issuer and subject before resolving membership. |
+| `Membership(userId, workspaceId)` | Retain; role and authorization are workspace-specific. |
+| `JobCost.jobId` | Retain the one-cost-per-job invariant, with same-workspace relation enforcement. |
+| `BambuSpoolInventory(deviceId, slotName)` and `BambuMaintenancePrediction(deviceId, component)` | Retain per-device uniqueness; enforce that the device and dependent row share a workspace. |
+
+Other business names and email addresses have no schema-level uniqueness today; do not impose new global constraints on them. Enforce at most one billing setting per workspace only after reconciling existing duplicates.
+
+The initial additive migration deliberately leaves existing unique indexes unchanged so current application writers continue to work. This means job numbers and device serials remain globally unique for now; replace those constraints only in the later writer/isolation cutover.
+
+### Migration and deployment sequence
+
+1. Keep the installation single-workspace. Inventory existing workspaces, memberships, records, duplicate billing settings, file references and foreign-key inconsistencies. The existing auth migration creates a workspace and auth selects the oldest workspace; if the intended legacy owner is ambiguous, stop and have an operator identify it rather than assigning data to an arbitrary tenant. Preserve its ID; create an initial workspace only if none exists.
+2. Stop all writers and scheduled operations. Take and verify a consistent SQLite database snapshot, including migration history and any WAL state, plus a matching copy of local files or blobs. JSON exports alone are not a complete rollback backup. Rehearse on a copy of the real database and storage.
+3. Migration `20261212120000_add_initial_workspace_ownership` adds nullable workspace foreign keys and indexes to every tenant-owned table, and backfills existing rows to the sole workspace without changing primary IDs or file references. It aborts before changing the schema if there are zero or multiple workspaces. Rehearse it against the backed-up database; verify counts, non-null ownership and foreign keys. It does not rename the workspace or create/change a user or membership. Existing writers remain compatible, but rows they create after this migration have a null workspace until writer paths are upgraded.
+4. Upgrade every writer, reader and restore path to use verified workspace context, including job numbering, cost and invoice flows, imports, exports, telemetry, audit, file access and both full and partial restores. Partition new uploads and authorize legacy references; do not trust a backup's workspace ID or file path. Legacy single-workspace backups require an explicit authorized legacy-workspace restore policy; do not silently import them into another tenant. Test that restoring one workspace cannot read, delete, overwrite or link to another.
+5. Once old writers and revisions are stopped and all rows and relationships are verified, enforce non-null workspace ownership, workspace-aware constraints and the intended unique indexes. SQLite table rebuilds must preserve data and indexes. Keep workspace creation and independent customer access disabled until all API, storage and backup paths are isolated and cross-workspace negative tests pass.
+6. Deploy with a coordinated maintenance window or equivalent write fencing: the container runs `prisma migrate deploy` at startup, and an older revision writing to the same SQLite database could otherwise create unowned rows. Verify migration status, record counts, existing user access, job/material links, billing, file previews and backup/restore on the migrated deployment before reopening writes.
+
+For rollback, prefer a forward fix. Before any new writes, restore the verified database snapshot **and matching file snapshot**, then redeploy the compatible prior application. After writes resume, restoring the snapshot loses later changes: stop writes, preserve the current database and files, and reconcile or recover those changes explicitly. Never roll back to the unscoped application once independent workspaces exist; it can expose or overwrite their data. A successful migration alone is not proof of isolation.
+
+### Legacy database preflight
+
+Run the read-only preflight on an offline, consistent copy of the SQLite database, using the repository's Node version:
+
+```bash
+node scripts/workspace-migration-preflight.js /absolute/path/to/snapshot.db
+cd backend && npm run test:workspace-migration
+```
+
+Run it against the **pre-migration** snapshot. It reports table counts, foreign-key violations, job file-reference counts and shared paths. Exit code 1 indicates blockers (zero or multiple workspaces, multiple billing settings, broken foreign keys, or business ownership columns already present); exit code 2 indicates a usage, database or schema error. It does not choose a workspace, modify data, validate storage contents or establish migration safety. Verify the intended owner and files separately, and repeat the checks against a fresh consistent snapshot after stopping writers.
+
+For an installation expected to have exactly one member and no invitations, optionally provide the expected workspace name and owner sign-in email as two additional arguments:
+
+```bash
+node scripts/workspace-migration-preflight.js /absolute/path/to/snapshot.db "Workspace name" "owner@example.com"
+```
+
+This also blocks on a name mismatch, an absent, ambiguous or non-Owner membership, extra memberships or outstanding invitations. This optional mode is only for a deployment that already has the owner provisioned; it is not a migration prerequisite for a fresh installation where the configured owner has not signed in yet. Email matching is case-insensitive, but an email match alone does not verify the Entra subject: confirm the identity independently. Command-line arguments may be visible in shell history and process listings. This check neither renames the workspace nor changes access.
+
+The migration backfills records to the database's one existing workspace; it does not set a customer-specific name such as `CJM design` or bind the workspace to an email. Configure the intended owner through the server-side `OWNER_EMAILS` setting before first sign-in (or verify the existing membership); do not store identity or workspace-specific values in a shared migration.
 
 ## Settings
 
@@ -55,7 +131,7 @@ Focused checks cover accepted SVG/STL/image signatures, unsupported extensions, 
 
 ## Not done yet
 
-- Per-workspace data (`workspaceId` on business tables), workspace-scoped uploads and backups.
+- Workspace-scoped API enforcement, non-null ownership for new writes, workspace-scoped uploads and backups. The initial nullable ownership columns and legacy-data backfill are in place, but old application write paths can still create unowned records.
 
 Tests: `npm run test:auth` from `backend/`.
 
