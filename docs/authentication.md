@@ -64,6 +64,10 @@ Keep all existing primary IDs stable and globally unique; possession of an ID mu
 
 Other business names and email addresses have no schema-level uniqueness today; do not impose new global constraints on them. Enforce at most one billing setting per workspace only after reconciling existing duplicates.
 
+The current database still enforces the global `Job.jobNumber`, `BambuDevice.serial` and `Invite.email` indexes. Removing them in the additive migration would break existing Prisma unique lookups and device/invite upserts, and would allow duplicate legacy writes: SQLite treats nulls as distinct in composite unique indexes. Do not interpret the proposed keys above as already deployed.
+
+At the later coordinated cutover, stop all old writers and upgrade every lookup, allocator, import and upsert to use the verified workspace. Invitation acceptance must select an authorized intended workspace, not select or consume an arbitrary invite by email; normalize existing invite emails and resolve collisions before adding the new key. Reconcile all null owners and cross-workspace links, and enforce required ownership before replacing the three global indexes with unique indexes on `(workspaceId, jobNumber)`, `(workspaceId, serial)` and `(workspaceId, email)` respectively. Rebuild SQLite tables where needed to enforce `NOT NULL` and same-workspace foreign keys, preserving IDs, indexes and data. Create a unique `(workspaceId)` index for billing settings only after resolving duplicates. Test duplicate values in different workspaces and rejection within one workspace, including concurrent writes and imports, before enabling independent workspaces.
+
 The initial additive migration deliberately leaves existing unique indexes unchanged so current application writers continue to work. This means job numbers and device serials remain globally unique for now; replace those constraints only in the later writer/isolation cutover.
 
 ### Migration and deployment sequence
@@ -95,6 +99,14 @@ node scripts/workspace-migration-preflight.js /absolute/path/to/snapshot.db "Wor
 ```
 
 This also blocks on a name mismatch, an absent, ambiguous or non-Owner membership, extra memberships or outstanding invitations. This optional mode is only for a deployment that already has the owner provisioned; it is not a migration prerequisite for a fresh installation where the configured owner has not signed in yet. Email matching is case-insensitive, but an email match alone does not verify the Entra subject: confirm the identity independently. Command-line arguments may be visible in shell history and process listings. This check neither renames the workspace nor changes access.
+
+After the additive migration, run the read-only post-backfill check against a fresh consistent snapshot with writers stopped:
+
+```sh
+node scripts/workspace-migration-preflight.js --post-backfill /absolute/path/to/snapshot.db
+```
+
+It reports unowned rows per business table and mismatched workspace IDs for each actual parent relation, in addition to the preflight counts and foreign-key checks. A partial schema, null owner, cross-workspace relation, multiple workspaces or other blocker returns exit code 1. Optional job references without a job are not mismatches; missing referenced records are reported as foreign-key violations. This check is for the single-workspace migration, not proof of API, file or backup isolation; repeat it after stopping all legacy writers because they can still create unowned rows.
 
 The migration backfills records to the database's one existing workspace; it does not set a customer-specific name such as `CJM design` or bind the workspace to an email. Configure the intended owner through the server-side `OWNER_EMAILS` setting before first sign-in (or verify the existing membership); do not store identity or workspace-specific values in a shared migration.
 
