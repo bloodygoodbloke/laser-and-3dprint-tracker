@@ -50,6 +50,53 @@ test("refuses to assess a database with ownership columns already added", (t) =>
   assert.match(inspectDatabase(filename).blockers[0], /already exist/);
 });
 
+test("verifies ownership and relationships after backfill without changing data", (t) => {
+  const { filename, db } = fixture(t);
+  db.exec(`INSERT INTO "Customer" ("id", "name", "updatedAt") VALUES ('customer', 'Example', CURRENT_TIMESTAMP)`);
+  db.exec(fs.readFileSync(path.join(migrations, ownershipMigration, "migration.sql"), "utf8"));
+  db.close();
+  const before = fs.readFileSync(filename);
+  const report = inspectDatabase(filename, null, true);
+  assert.deepEqual(report.blockers, []);
+  assert.ok(Object.values(report.unownedRecords).every((count) => count === 0));
+  assert.ok(Object.values(report.crossWorkspaceRelations).every((count) => count === 0));
+  assert.equal(spawnSync(process.execPath, [cli, "--post-backfill", filename]).status, 0);
+  assert.deepEqual(fs.readFileSync(filename), before);
+});
+
+test("post-backfill verification detects legacy writes and mismatched relations", (t) => {
+  const { filename, db } = fixture(t);
+  db.exec(fs.readFileSync(path.join(migrations, ownershipMigration, "migration.sql"), "utf8"));
+  db.exec(`
+    INSERT INTO "Workspace" ("id", "name") VALUES ('other', 'Other');
+    INSERT INTO "Job" ("id", "jobNumber", "name", "machineType", "estTimeMinutes", "updatedAt", "workspaceId")
+      SELECT 'job', 'JOB-1', 'Job', '3D', 1, CURRENT_TIMESTAMP, id FROM "Workspace" WHERE id != 'other';
+    INSERT INTO "Material" ("id", "name", "type", "unit", "costPerUnit", "stockLevel", "reorderThreshold", "updatedAt", "workspaceId")
+      VALUES ('material', 'PLA', 'Filament', 'g', 1, 1, 1, CURRENT_TIMESTAMP, 'other');
+    INSERT INTO "JobMaterial" ("id", "jobId", "materialId", "updatedAt", "workspaceId")
+      SELECT 'link', 'job', 'material', CURRENT_TIMESTAMP, id FROM "Workspace" WHERE id != 'other';
+    INSERT INTO "Customer" ("id", "name", "updatedAt") VALUES ('unowned', 'Legacy write', CURRENT_TIMESTAMP);
+  `);
+  db.close();
+  const report = inspectDatabase(filename, null, true);
+  assert.equal(report.unownedRecords.Customer, 1);
+  assert.equal(report.crossWorkspaceRelations["JobMaterial.materialId"], 1);
+  assert.equal(report.crossWorkspaceRelations["JobMaterial.jobId"], 0);
+  assert.match(report.blockers.join(" "), /unowned business records/);
+  assert.match(report.blockers.join(" "), /cross-workspace relations/);
+  assert.equal(spawnSync(process.execPath, [cli, "--post-backfill", filename]).status, 1);
+});
+
+test("post-backfill verification refuses a partially migrated schema", (t) => {
+  const { filename, db } = fixture(t);
+  db.exec(`ALTER TABLE "Job" ADD COLUMN "workspaceId" TEXT`);
+  db.close();
+  const report = inspectDatabase(filename, null, true);
+  assert.match(report.blockers.join(" "), /columns are missing/);
+  assert.equal(report.unownedRecords, undefined);
+  assert.equal(spawnSync(process.execPath, [cli, "--post-backfill", filename]).status, 1);
+});
+
 test("requires an operator to resolve a missing workspace", (t) => {
   const { filename, db } = fixture(t);
   db.exec(`DELETE FROM "Workspace"`);
