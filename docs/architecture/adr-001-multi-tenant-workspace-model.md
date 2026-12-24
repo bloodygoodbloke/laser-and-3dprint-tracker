@@ -1,8 +1,9 @@
 # ADR-001: Multi-tenant workspace model
 
-- Status: Proposed; architecture review and approval required before #81
+- Status: Approved
 - Issue: #80
 - Date: 2026-12-24
+- Approved: 2026-12-24
 - Scope: MakerFlow backend, database, files, integrations, backups and request context
 
 ## Context
@@ -197,6 +198,17 @@ Approval of this ADR confirms:
 5. metadata-authorized, workspace-partitioned storage;
 6. one designated legacy workspace and a coordinated expandable migration;
 7. explicit no-bypass support access and tenant-bound integrations.
+
+## Approved security conditions
+
+The architecture approval is conditional on all of the following:
+
+1. **The server is the security boundary.** Resolve the active workspace from the user's current membership on every request. A client workspace ID is only a selection request. Missing, stale, removed or ambiguous membership fails closed.
+2. **Every operation is workspace-scoped.** Reads, updates and deletes constrain by record ID and workspace ID. Every related ID is validated as same-workspace, with database constraints as a second line of defence.
+3. **Roles are workspace-specific.** #83 must approve the Owner/Staff permission matrix before authorization checks are implemented. There is no implicit administrator bypass; support access must be explicit, limited and audited.
+4. **Files and destructive operations are protected early.** File authorization uses workspace-owned metadata rather than filenames. Global restore, seed and backup actions remain disabled or restricted to a separate platform recovery path until they are safe for one workspace.
+5. **Migration remains compatibility-safe.** Existing global uniqueness remains until every writer is workspace-aware. Migration must be rehearsed on a copy with record/file verification and a documented rollback boundary before multiple workspaces are enabled.
+6. **Direct security tests are the release gate.** Two-workspace API and database tests must cover guessed IDs, relationship injection, stale/changed roles, file access, imports, destructive restore and migration evidence. UI-only tests do not satisfy this gate.
 
 ## Expected implementation surface
 

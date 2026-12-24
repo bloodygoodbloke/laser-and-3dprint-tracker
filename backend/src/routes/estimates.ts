@@ -14,6 +14,7 @@ router.post("/templates", async (req, res) => {
   const payload = req.body || {};
   const created = await prisma.estimateTemplate.create({
     data: {
+      workspaceId: req.auth!.workspaceId,
       name: String(payload.name || "").trim() || "Untitled estimate",
       sourceUrl: String(payload.sourceUrl || ""),
       machineType: String(payload.machineType || "Other"),

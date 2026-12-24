@@ -15,6 +15,7 @@ interface MachineForm {
 }
 
 interface MachinesPageProps {
+  canManageSettings: boolean;
   openAddMachineForm: () => void;
   showMachineEditor: boolean;
   editingMachineName: string | null;
@@ -35,6 +36,7 @@ interface MachinesPageProps {
 }
 
 export default function MachinesPage({
+  canManageSettings,
   openAddMachineForm,
   showMachineEditor,
   editingMachineName,
@@ -60,10 +62,10 @@ export default function MachinesPage({
           <h2 className="text-xl font-semibold">Equipment</h2>
           <p className="mt-2 text-sm text-slate-400">Manage the equipment used in production jobs and cost calculations.</p>
         </div>
-        <button type="button" onClick={openAddMachineForm} className="rounded-full border border-cyan-700 px-4 py-2 text-sm text-cyan-300">Add equipment</button>
+        {canManageSettings ? <button type="button" onClick={openAddMachineForm} className="rounded-full border border-cyan-700 px-4 py-2 text-sm text-cyan-300">Add equipment</button> : null}
       </div>
 
-      <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-950 p-4">
+      {canManageSettings ? <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-950 p-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <label className="flex flex-1 items-center gap-4 text-sm text-slate-300">
             <span className="w-56 shrink-0">Equipment depreciation markup %</span>
@@ -73,9 +75,9 @@ export default function MachinesPage({
         </div>
         <p className="mt-2 text-xs text-slate-400">Applied to equipment depreciation when calculating quote and invoice prices.</p>
         {equipmentSettingsSaveMessage ? <p className="mt-2 text-sm text-cyan-300">{equipmentSettingsSaveMessage}</p> : null}
-      </div>
+      </div> : null}
 
-      {showMachineEditor ? (
+      {canManageSettings && showMachineEditor ? (
         <div className="mt-6 rounded-2xl border border-cyan-700/40 bg-slate-950 p-5">
           <div className="mb-4 flex items-center justify-between">
             <div>
@@ -130,10 +132,10 @@ export default function MachinesPage({
                   );
                 })()}
               </div>
-              <div className="flex items-center gap-2">
+              {canManageSettings ? <div className="flex items-center gap-2">
                 <button type="button" onClick={() => startEditingMachine(machineName)} className="rounded-full border border-cyan-700 px-3 py-1 text-sm text-cyan-300">Edit</button>
                 <button type="button" onClick={() => removeMachine(machineName)} className="rounded-full border border-rose-700 px-3 py-1 text-sm text-rose-300">Remove</button>
-              </div>
+              </div> : null}
             </div>
           </div>
         ))}

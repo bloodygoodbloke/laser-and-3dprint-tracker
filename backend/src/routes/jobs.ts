@@ -69,6 +69,7 @@ router.get("/", async (_req, res) => {
 });
 
 router.post("/", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const { name, customer, machineType, estTimeMinutes, machineRunTimeMinutes, setupTimeMinutes, postProcessingMinutes, labourTimeMinutes, itemCount, status, jobNumber, materials = [] } = req.body;
   const { isRush, isSetupFee, isDelivery, setupFee, deliveryCharge, paymentStatus, depositPaidAmount, dueDate, queuePosition, qaChecklist, qaPassed, reworkCost, reworkNotes, failureReason, failureWasteGrams, failureCost, sourceUrl } = req.body;
 
@@ -88,6 +89,7 @@ router.post("/", async (req, res) => {
   const normalizedLabour = Number(labourTimeMinutes ?? normalizedSetup) + normalizedPost;
 
   const buildBaseData = (generatedNumber: string) => ({
+    workspaceId,
     jobNumber: generatedNumber,
     name,
     customer,
@@ -118,6 +120,7 @@ router.post("/", async (req, res) => {
     status: status || "Pending",
     materials: {
       create: materials.map((entry: any) => ({
+        workspaceId,
         materialId: entry.materialId,
         usageQuantity: Number(entry.usageQuantity || 0),
         usageUnit: entry.usageUnit || entry.material?.unit || "g",
@@ -319,6 +322,7 @@ router.put("/:id", async (req, res) => {
       status,
       materials: {
         create: materials.map((entry: any) => ({
+          workspaceId: req.auth!.workspaceId,
           materialId: entry.materialId,
           usageQuantity: Number(entry.usageQuantity || 0),
           usageUnit: entry.usageUnit || entry.material?.unit || "g",
@@ -370,6 +374,7 @@ router.put("/:id", async (req, res) => {
     if (auditFields.length) {
       await prisma.billingAuditLog.create({
         data: {
+          workspaceId: req.auth!.workspaceId,
           entityType: "job",
           entityId: job.id,
           action: "invoice-update",
@@ -554,7 +559,7 @@ router.post('/:id/calculate-cost', async (req, res) => {
       });
     } else {
       await prisma.jobCost.create({
-        data: { jobId: id, materialCost, electricityCost, labourCost, overheadCost, totalCost, customerCharge },
+        data: { workspaceId: req.auth!.workspaceId, jobId: id, materialCost, electricityCost, labourCost, overheadCost, totalCost, customerCharge },
       });
     }
 

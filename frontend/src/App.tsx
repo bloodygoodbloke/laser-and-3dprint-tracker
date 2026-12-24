@@ -350,13 +350,14 @@ function App() {
   });
 
   const loadData = async () => {
+    const auditLogs = currentUser.role === "Owner" ? api.getBillingAuditLogs(100) : Promise.resolve([]);
     const [jobsData, materialsData, customersData, suppliersData, templatesData, auditData] = await Promise.all([
       api.getJobs(),
       api.getMaterials(),
       api.getCustomers(),
       api.getSuppliers(),
       api.getEstimateTemplates(),
-      api.getBillingAuditLogs(100),
+      auditLogs,
     ]);
     const normalizedJobs = normalizeJobsForUi(jobsData);
     let finalMaterials = materialsData;
@@ -394,6 +395,10 @@ function App() {
       const localBackup = readBillingSettingsFromLocalBackup();
       if (localBackup) {
         setBillingSettings(localBackup);
+        if (currentUser.role !== "Owner") {
+          setBillingSaveMessage("These settings are only a local backup. Ask the workshop Owner to save the shared settings.");
+          return;
+        }
         try {
           // Migrate settings that only exist in this browser (e.g. saved while the API was rejecting requests) into the database.
           const saved = await api.saveBillingSettings(localBackup);
@@ -409,7 +414,9 @@ function App() {
       }
 
       setBillingSettings(blankBillingSettings());
-      setBillingSaveMessage("No saved billing settings found yet. Save billing once to persist it.");
+      setBillingSaveMessage(currentUser.role === "Owner"
+        ? "No saved billing settings found yet. Save billing once to persist it."
+        : "No shared billing settings found yet. Ask the workshop Owner to configure them.");
     } catch (error) {
       handleError(error, "Could not load billing settings from backend.", "Load billing settings");
       const localBackup = readBillingSettingsFromLocalBackup();
@@ -2178,11 +2185,13 @@ function App() {
 
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3 no-print">
           <nav aria-label="Main navigation" className="flex flex-wrap gap-3">
-            {(["dashboard", "jobs", "materials", "machines", "customers", "suppliers", "billing", "reports", "admin", "help"] as const).map((tab) => (
+            {(["dashboard", "jobs", "materials", "machines", "customers", "suppliers", "billing", "reports", "admin", "help"] as const)
+              .filter((tab) => currentUser.role === "Owner" || (tab !== "billing" && tab !== "admin"))
+              .map((tab) => (
               <button key={tab} type="button" aria-current={activeTab === tab ? "page" : undefined} onClick={() => setActiveTab(tab)} className={`rounded-full px-4 py-2 text-sm capitalize ${activeTab === tab ? "bg-cyan-600 text-white" : "bg-slate-900 text-slate-300"}`}>
                 {tab === "machines" ? "Equipment" : tab}
               </button>
-            ))}
+              ))}
           </nav>
           <div className="rounded-full border border-slate-800 bg-slate-900 px-4 py-2 text-sm text-slate-300 inline-flex">{jobs.length} jobs</div>
         </div>
@@ -2380,6 +2389,7 @@ function App() {
 
         {activeTab === "machines" && (
           <MachinesPage
+            canManageSettings={currentUser.role === "Owner"}
             openAddMachineForm={openAddMachineForm}
             showMachineEditor={showMachineEditor}
             editingMachineName={editingMachineName}

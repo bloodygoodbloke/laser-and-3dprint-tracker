@@ -16,10 +16,10 @@ Status: proposed for #80. No production migration, deployment or data operation 
 - `20261101090000_auth_workspaces/migration.sql:38-39` inserts `My Workshop` but no domain row or file is linked to it.
 - `Job.customer` and `MaterialPurchase.materialName` are strings, so their historical relationships require explicit mapping.
 - `Job.jobNumber`, `BambuDevice.serial` and `Invite.email` have global uniqueness.
-- No migration/backup preflight script exists in the audited checkout.
+- `scripts/workspace-migration-preflight.js` exists on the aligned GitHub baseline and supports read-only legacy preflight plus `--post-backfill` verification. Its focused suite currently passes 10/10 tests.
 - `admin` restore routes delete all global business data.
 - Uploaded files use a flat name and only a job `filePath` reference.
-- GitHub reports #104 as merged, but the audited checkout does not contain the preflight script described in that PR/issue body. Before #81 implementation, the team must reconcile the base revision and independently verify the script's behavior rather than assuming closure completed the work.
+- The initial ownership migration is present at `backend/prisma/migrations/20261212120000_add_initial_workspace_ownership/migration.sql`. It adds nullable workspace columns, assigns existing business records to the sole initial workspace, and creates workspace-first indexes. It deliberately does not yet enforce non-null ownership or replace the existing global natural-key indexes.
 
 ## Design principles
 
@@ -119,6 +119,14 @@ Deployment order:
 
 Do not remove the global indexes while old writers can run. The #104 read-only verification concept is the required gate before constraint cutover.
 
+Before enabling a second workspace, the copy migration run must also have:
+
+- a recorded rollback snapshot and exact rollback data-loss boundary;
+- passing record-count, relationship, file-manifest and representative-cost comparisons;
+- no unresolved preflight blockers;
+- all destructive restore/seed paths disabled or verified as workspace-scoped;
+- direct two-workspace API and database isolation tests passing.
+
 ## Phase 5: post-backfill verification
 
 Required checks:
@@ -140,7 +148,7 @@ node scripts/workspace-migration-preflight.js /absolute/path/to/snapshot.db
 node scripts/workspace-migration-preflight.js --post-backfill /absolute/path/to/snapshot.db
 ```
 
-The second command is described by GitHub #104, but its presence and exact behavior must be verified in the implementation branch because the audited checkout does not contain it.
+Both commands are implemented by merged #104 and verified on the aligned baseline. The post-backfill mode checks all 17 business ownership columns, null ownership, and the declared child/parent ownership relations without modifying the database.
 
 ## Phase 6: constraint tightening
 

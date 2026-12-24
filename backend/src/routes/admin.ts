@@ -167,6 +167,7 @@ router.get("/backup", async (_req, res) => {
 });
 
 router.post("/backup", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const { jobs = [], materials = [] } = req.body || {};
 
   await prisma.$transaction(async (tx) => {
@@ -182,6 +183,7 @@ router.post("/backup", async (req, res) => {
     for (const material of materials) {
       await tx.material.create({
         data: {
+          workspaceId,
           name: material.name,
           type: material.type,
           unit: material.unit,
@@ -196,6 +198,7 @@ router.post("/backup", async (req, res) => {
     for (const job of jobs) {
       await tx.job.create({
         data: {
+          workspaceId,
           jobNumber: job.jobNumber || `JOB-${String((jobs as Array<any>).indexOf(job) + 1).padStart(4, "0")}`,
           name: job.name,
           customer: job.customer,
@@ -263,6 +266,7 @@ router.get("/backup/customers", async (_req, res) => {
 });
 
 router.post("/backup/customers", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const customers = toRecordArray(req.body?.customers);
 
   await prisma.$transaction(async (tx) => {
@@ -270,6 +274,7 @@ router.post("/backup/customers", async (req, res) => {
     for (const customer of customers) {
       await tx.customer.create({
         data: {
+          workspaceId,
           name: String(customer.name || "").trim(),
           address: String(customer.address || "").trim(),
           email: String(customer.email || "").trim(),
@@ -298,6 +303,7 @@ router.get("/backup/suppliers", async (_req, res) => {
 });
 
 router.post("/backup/suppliers", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const suppliers = toRecordArray(req.body?.suppliers);
   const purchases = toRecordArray(req.body?.purchases);
 
@@ -310,6 +316,7 @@ router.post("/backup/suppliers", async (req, res) => {
     for (const supplier of suppliers) {
       const createdSupplier = await tx.supplier.create({
         data: {
+          workspaceId,
           name: String(supplier.name || "").trim(),
           websiteUrl: String(supplier.websiteUrl || "").trim(),
           contactEmail: String(supplier.contactEmail || "").trim(),
@@ -329,6 +336,7 @@ router.post("/backup/suppliers", async (req, res) => {
 
       await tx.materialPurchase.create({
         data: {
+          workspaceId,
           supplierId,
           materialName: String(purchase.materialName || "").trim(),
           quantityKg: Number(purchase.quantityKg || 0),
@@ -374,6 +382,7 @@ router.get("/backup/machines", async (_req, res) => {
 });
 
 router.post("/backup/machines", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const machineElectricitySettings = req.body?.machineElectricitySettings && typeof req.body.machineElectricitySettings === "object"
     ? req.body.machineElectricitySettings
     : {};
@@ -403,6 +412,7 @@ router.post("/backup/machines", async (req, res) => {
     } else {
       await tx.billingSetting.create({
         data: {
+          workspaceId,
           machineElectricitySettings: JSON.stringify(machineElectricitySettings),
           materialTypeMarkups: "{}",
         },
@@ -416,6 +426,7 @@ router.post("/backup/machines", async (req, res) => {
     for (const device of bambuDevices) {
       const createdDevice = await tx.bambuDevice.create({
         data: {
+          workspaceId,
           name: String(device.name || "").trim() || String(device.serial || "Unknown Device"),
           serial: String(device.serial || "").trim(),
           ipAddress: String(device.ipAddress || "").trim(),
@@ -436,6 +447,7 @@ router.post("/backup/machines", async (req, res) => {
 
       await tx.bambuMachineStatus.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId,
           nozzleTempC: Number(status.nozzleTempC || 0),
@@ -457,6 +469,7 @@ router.post("/backup/machines", async (req, res) => {
 
       await tx.bambuEvent.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId,
           eventType: String(event.eventType || "UNKNOWN"),
@@ -472,6 +485,7 @@ router.post("/backup/machines", async (req, res) => {
 
       await tx.bambuSpoolInventory.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           slotName: String(spool.slotName || "").trim(),
           materialName: String(spool.materialName || "").trim(),
@@ -488,6 +502,7 @@ router.post("/backup/machines", async (req, res) => {
 
       await tx.bambuUsageLog.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId,
           runtimeMinutes: Number(usage.runtimeMinutes || 0),
@@ -504,6 +519,7 @@ router.post("/backup/machines", async (req, res) => {
 
       await tx.bambuMaintenancePrediction.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           component: String(prediction.component || "Unknown"),
           currentHours: Number(prediction.currentHours || 0),
@@ -521,6 +537,7 @@ router.post("/backup/machines", async (req, res) => {
 
       await tx.bambuFailureLog.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId,
           errorCode: String(failure.errorCode || ""),
@@ -579,6 +596,7 @@ router.get("/backup/billing", async (_req, res) => {
 });
 
 router.post("/backup/billing", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   try {
     const payload = (req.body?.billingSettings && typeof req.body.billingSettings === "object")
       ? req.body.billingSettings as RawRecord
@@ -588,7 +606,7 @@ router.post("/backup/billing", async (req, res) => {
       return res.status(400).json({ error: "billingSettings payload is required" });
     }
 
-    const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...safePayload } = payload;
+    const { id: _id, workspaceId: _workspaceId, createdAt: _createdAt, updatedAt: _updatedAt, ...safePayload } = payload;
     const normalizedPayload = {
       ...safePayload,
       machineElectricitySettings: JSON.stringify(parseJsonRecord(safePayload.machineElectricitySettings)),
@@ -598,7 +616,7 @@ router.post("/backup/billing", async (req, res) => {
     const existing = await prisma.billingSetting.findFirst();
     const saved = existing
       ? await prisma.billingSetting.update({ where: { id: existing.id }, data: normalizedPayload })
-      : await prisma.billingSetting.create({ data: normalizedPayload as any });
+      : await prisma.billingSetting.create({ data: { ...normalizedPayload, workspaceId } as any });
 
     const { id: _savedId, createdAt: _savedCreatedAt, updatedAt: _savedUpdatedAt, ...rest } = saved as unknown as Record<string, unknown>;
     return res.json({
@@ -619,6 +637,7 @@ router.post("/backup/billing", async (req, res) => {
 });
 
 router.post("/backup/full", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const { jobs = [], materials = [], billingSettings = [], jobCosts = [], customers = [], suppliers = [], purchases = [], estimateTemplates = [], billingAuditLogs = [], bambuDevices = [], bambuStatuses = [], bambuEvents = [], bambuSpools = [], bambuUsageLogs = [], bambuMaintenance = [], bambuFailureLogs = [] } = req.body || {};
 
   try {
@@ -650,6 +669,7 @@ router.post("/backup/full", async (req, res) => {
     for (const material of materials) {
       const created = await tx.material.create({
         data: {
+          workspaceId,
           name: material.name,
           type: material.type,
           unit: material.unit,
@@ -669,6 +689,7 @@ router.post("/backup/full", async (req, res) => {
       await tx.billingSetting.create({
         data: {
           ...billingSettingPayload,
+          workspaceId,
           id: undefined,
           createdAt: undefined,
           updatedAt: undefined,
@@ -681,6 +702,7 @@ router.post("/backup/full", async (req, res) => {
     for (const customer of customers) {
       await tx.customer.create({
         data: {
+          workspaceId,
           name: String(customer.name || "").trim(),
           address: String(customer.address || "").trim(),
           email: String(customer.email || "").trim(),
@@ -696,6 +718,7 @@ router.post("/backup/full", async (req, res) => {
     for (const supplier of suppliers) {
       const createdSupplier = await tx.supplier.create({
         data: {
+          workspaceId,
           name: String(supplier.name || "").trim(),
           websiteUrl: String(supplier.websiteUrl || "").trim(),
           contactEmail: String(supplier.contactEmail || "").trim(),
@@ -714,6 +737,7 @@ router.post("/backup/full", async (req, res) => {
 
       await tx.materialPurchase.create({
         data: {
+          workspaceId,
           supplierId: mappedSupplierId,
           materialName: String(purchase.materialName || "").trim(),
           quantityKg: Number(purchase.quantityKg || 0),
@@ -727,6 +751,7 @@ router.post("/backup/full", async (req, res) => {
     for (const job of jobs) {
       const createdJob = await tx.job.create({
         data: {
+          workspaceId,
           jobNumber: job.jobNumber || `JOB-${String((jobs as Array<any>).indexOf(job) + 1).padStart(4, "0")}`,
           name: job.name,
           customer: job.customer,
@@ -772,6 +797,7 @@ router.post("/backup/full", async (req, res) => {
           if (materialId) {
             await tx.jobMaterial.create({
               data: {
+                workspaceId,
                 jobId: createdJob.id,
                 materialId,
                 usageQuantity: Number(entry.usageQuantity || 0),
@@ -787,6 +813,7 @@ router.post("/backup/full", async (req, res) => {
       if (jobCost) {
         await tx.jobCost.create({
           data: {
+            workspaceId,
             jobId: createdJob.id,
             materialCost: Number(jobCost.materialCost || 0),
             electricityCost: Number(jobCost.electricityCost || 0),
@@ -802,6 +829,7 @@ router.post("/backup/full", async (req, res) => {
     for (const device of bambuDevices) {
       const createdDevice = await tx.bambuDevice.create({
         data: {
+          workspaceId,
           name: String(device.name || "").trim() || String(device.serial || "Unknown Device"),
           serial: String(device.serial || "").trim(),
           ipAddress: String(device.ipAddress || "").trim(),
@@ -822,6 +850,7 @@ router.post("/backup/full", async (req, res) => {
 
       await tx.bambuMachineStatus.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId || null,
           nozzleTempC: Number(status.nozzleTempC || 0),
@@ -843,6 +872,7 @@ router.post("/backup/full", async (req, res) => {
 
       await tx.bambuEvent.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId || null,
           eventType: String(event.eventType || "UNKNOWN"),
@@ -858,6 +888,7 @@ router.post("/backup/full", async (req, res) => {
 
       await tx.bambuSpoolInventory.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           slotName: String(spool.slotName || "").trim(),
           materialName: String(spool.materialName || "").trim(),
@@ -874,6 +905,7 @@ router.post("/backup/full", async (req, res) => {
 
       await tx.bambuUsageLog.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId || null,
           runtimeMinutes: Number(usage.runtimeMinutes || 0),
@@ -890,6 +922,7 @@ router.post("/backup/full", async (req, res) => {
 
       await tx.bambuMaintenancePrediction.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           component: String(prediction.component || "Unknown"),
           currentHours: Number(prediction.currentHours || 0),
@@ -907,6 +940,7 @@ router.post("/backup/full", async (req, res) => {
 
       await tx.bambuFailureLog.create({
         data: {
+          workspaceId,
           deviceId: mappedDeviceId,
           jobId: mappedJobId || null,
           errorCode: String(failure.errorCode || ""),

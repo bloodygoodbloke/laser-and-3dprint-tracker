@@ -14,6 +14,7 @@ router.post("/", async (req, res) => {
 
   const material = await prisma.material.create({
     data: {
+      workspaceId: req.auth!.workspaceId,
       name,
       type,
       unit,
@@ -61,6 +62,7 @@ router.post("/import-csv", requireOwner, async (req, res) => {
 
     await prisma.material.create({
       data: {
+        workspaceId: req.auth!.workspaceId,
         name,
         type,
         unit,
@@ -135,6 +137,7 @@ router.post("/backup", requireOwner, async (req, res) => {
   for (const material of materials) {
     await prisma.material.create({
       data: {
+        workspaceId: req.auth!.workspaceId,
         name: material.name,
         type: material.type,
         unit: material.unit,
@@ -149,6 +152,7 @@ router.post("/backup", requireOwner, async (req, res) => {
   for (const job of jobs) {
     await prisma.job.create({
       data: {
+        workspaceId: req.auth!.workspaceId,
         jobNumber: job.jobNumber || `JOB-${String((jobs as Array<any>).indexOf(job) + 1).padStart(4, "0")}`,
         name: job.name,
         customer: job.customer,
@@ -163,7 +167,7 @@ router.post("/backup", requireOwner, async (req, res) => {
   res.json({ restored: true });
 });
 
-router.post("/seed", requireOwner, async (_req, res) => {
+router.post("/seed", requireOwner, async (req, res) => {
   const starterMaterials = [
     { name: "PLA", type: "Filament", unit: "g", color: "Red", costPerUnit: 0.025, stockLevel: 1000, reorderThreshold: 200 },
     { name: "PLA", type: "Filament", unit: "g", color: "Blue", costPerUnit: 0.025, stockLevel: 1000, reorderThreshold: 200 },
@@ -176,7 +180,9 @@ router.post("/seed", requireOwner, async (_req, res) => {
   ];
 
   await prisma.material.deleteMany();
-  const created = await Promise.all(starterMaterials.map((material) => prisma.material.create({ data: material })));
+  const created = await Promise.all(starterMaterials.map((material) => prisma.material.create({
+    data: { ...material, workspaceId: req.auth!.workspaceId },
+  })));
 
   res.json({ created: created.length });
 });
