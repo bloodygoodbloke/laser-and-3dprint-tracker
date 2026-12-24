@@ -1,13 +1,13 @@
 import type { BillingSettings, Customer, Job } from "./types";
 import type { InvoiceChargeBreakdown } from "./invoicing";
 import { formatMinutesAsPrintTime } from "./printTime";
+import { formatCurrency, formatDate } from "./format";
 
 interface JobInvoiceProps {
   selectedJob: Job;
   selectedCustomerProfile: Customer | null;
   billingSettings: BillingSettings;
   businessDisplayName: string;
-  formatCurrency: (value?: number | null) => string;
   getInvoiceChargeBreakdown: (job: Job) => InvoiceChargeBreakdown;
   calculateJobCost: (job: Job) => Promise<void> | void;
   printInvoice: (job: Job) => void;
@@ -19,7 +19,6 @@ export default function JobInvoice({
   selectedCustomerProfile,
   billingSettings,
   businessDisplayName,
-  formatCurrency,
   getInvoiceChargeBreakdown,
   calculateJobCost,
   printInvoice,
@@ -32,7 +31,7 @@ export default function JobInvoice({
           <p className="text-sm uppercase tracking-[0.3em] text-cyan-400">Invoice</p>
           <h3 className="mt-2 text-xl font-semibold">{selectedJob.name}</h3>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => calculateJobCost(selectedJob)} className="rounded-full border border-cyan-700 px-3 py-1 text-sm text-cyan-300">Refresh costs</button>
           <button type="button" onClick={() => printInvoice(selectedJob)} className="rounded-full border border-cyan-700 px-3 py-1 text-sm text-cyan-300">Print / Save PDF</button>
           <button type="button" onClick={closeInvoice} className="rounded-full border border-slate-700 px-3 py-1 text-sm text-slate-300">Close invoice</button>
@@ -52,7 +51,7 @@ export default function JobInvoice({
             <div className="text-sm text-slate-400">
               {billingSettings.businessLogoUrl ? <img src={billingSettings.businessLogoUrl} alt="Business logo" className="mb-2 ml-auto h-12 w-12 rounded-full object-cover" /> : null}
               <p className="font-medium text-white">#{selectedJob.jobNumber || "TBC"}</p>
-              <p>Issued {new Date().toLocaleDateString()}</p>
+              <p>Issued {formatDate(new Date())}</p>
               <p>{Number(billingSettings.paymentTermsDays || 0) > 0 ? `Due in ${Number(billingSettings.paymentTermsDays || 0)} days` : "Due on receipt"}</p>
             </div>
           </div>
@@ -69,7 +68,7 @@ export default function JobInvoice({
             <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
               <p className="text-xs uppercase tracking-[0.3em] text-slate-500">Job summary</p>
               <p className="mt-2 font-medium text-white">{selectedJob.status}</p>
-              <p className="text-sm text-slate-400">Runtime {formatMinutesAsPrintTime(Number(selectedJob.machineRunTimeMinutes ?? selectedJob.estTimeMinutes ?? 0))} • Setup {selectedJob.setupTimeMinutes ?? 0} mins • Post {selectedJob.postProcessingMinutes ?? 0} mins • Labour {selectedJob.labourTimeMinutes ?? selectedJob.estTimeMinutes} mins</p>
+              <p className="text-sm text-slate-400">Runtime {formatMinutesAsPrintTime(Number(selectedJob.machineRunTimeMinutes ?? selectedJob.estTimeMinutes ?? 0))} • Setup {selectedJob.setupTimeMinutes ?? 0} mins • Labour and processing {Number(selectedJob.labourTimeMinutes ?? selectedJob.estTimeMinutes) + Number(selectedJob.postProcessingMinutes ?? 0)} mins • {selectedJob.itemCount ?? 1} item{Number(selectedJob.itemCount ?? 1) === 1 ? "" : "s"}</p>
               <p className="text-sm text-slate-400">Payment {selectedJob.paymentStatus || "Unpaid"}</p>
             </div>
           </div>
@@ -94,7 +93,7 @@ export default function JobInvoice({
               </div>
               <div className="grid grid-cols-[2fr_1fr] px-4 py-3 text-sm">
                 <div>
-                  <p className="font-medium text-white">Labour ({selectedJob.labourTimeMinutes ?? selectedJob.estTimeMinutes} mins)</p>
+                  <p className="font-medium text-white">Labour and processing ({Number(selectedJob.labourTimeMinutes ?? selectedJob.estTimeMinutes) + Number(selectedJob.postProcessingMinutes ?? 0)} mins)</p>
                 </div>
                 <span className="text-right font-medium text-white">{formatCurrency(getInvoiceChargeBreakdown(selectedJob).labourCharge)}</span>
               </div>

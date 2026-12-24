@@ -59,6 +59,7 @@ export interface BillingSettings {
   depreciationCost: number;
   depreciationHours: number;
   depreciationMarkupPercent: number;
+  quoteRoundingIncrement: number;
   labourRate: number;
   workshopHourlyRate: number;
   minimumCharge: number;
@@ -111,6 +112,7 @@ export interface Job {
   setupTimeMinutes?: number;
   postProcessingMinutes?: number;
   labourTimeMinutes?: number;
+  itemCount?: number;
   dueDate?: string | null;
   queuePosition?: number;
   qaChecklist?: string[];

@@ -26,11 +26,14 @@ import {
   saveBillingSettingsToLocalBackup,
 } from "./billingSettings";
 import { computeInvoiceChargeBreakdown, computeRuntimeBreakdown, openInvoicePrintWindow } from "./invoicing";
+import { getBaseUnit } from "./materialsCatalog";
 import HelpPage from "./HelpPage";
 import { parseMakerWorldUrl } from "./makerworldImport";
 import { fetchVersionInfo, formatVersionBadge, type VersionInfo } from "./version";
 import { useAuth } from "./AuthContext";
-import { parsePrintTimeToMinutes } from "./printTime";
+import { formatMinutesAsPrintTime, parsePrintTimeToMinutes } from "./printTime";
+import { formatISODate, formatNumber } from "./format";
+import { handleError } from "./errorHandling";
 import { BambuDashboardPayload, BillingAuditLog, BillingSettings, Customer, EstimateTemplate, Job, MakerWorldMetadata, MakerWorldPrintProfile, Material, MaterialPurchase, Supplier } from "./types";
 
 const APP_NAME = "MakerFlow";
@@ -162,8 +165,8 @@ const ensureContrast = (colour: string, background: string, target = 4.8) => {
 
 
 const parseNumberInput = (value: string) => (value.trim() === "" ? 0 : Number(value));
-const jobStatusOptions = ["Quote Draft", "Quote Sent", "Quote Approved", "Estimate Template", "Pending", "In Progress", "Completed", "Invoiced"];
-const paymentStatusOptions = ["Unpaid", "Partially Paid", "Paid", "Overdue"];
+const jobStatusOptions = ["Quote Draft", "Quote Sent", "Quote Approved", "Estimate Template", "Pending", "In Progress", "Completed", "Invoiced", "Stock Item"];
+const paymentStatusOptions = ["Unpaid", "Partially Paid", "Paid", "Overdue", "Not applicable"];
 const jobWorkflowStatusOptions = ["All", ...jobStatusOptions] as const;
 const getPreviewType = (filePath?: string | null) => {
   const normalized = String(filePath || "").toLowerCase();
@@ -172,7 +175,7 @@ const getPreviewType = (filePath?: string | null) => {
   if (/\.(png|jpe?g|webp|gif)$/.test(normalized)) return "image";
   return "none";
 };
-const toIsoDate = (value: Date) => value.toISOString().slice(0, 10);
+const toIsoDate = formatISODate;
 const startOfDay = (value: Date) => {
   const next = new Date(value);
   next.setHours(0, 0, 0, 0);
@@ -249,16 +252,18 @@ function App() {
   const [materials, setMaterials] = useState<Material[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [activeTab, setActiveTab] = useState<"dashboard" | "jobs" | "reports" | "materials" | "machines" | "customers" | "suppliers" | "billing" | "admin" | "help">("dashboard");
-  const [jobForm, setJobForm] = useState({ name: "", customer: "", sourceUrl: "", machineType: defaultMachineNames[0], machineRunTimeMinutes: "0", setupTimeMinutes: "0", postProcessingMinutes: "0", labourTimeMinutes: "0", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Pending" });
+  const [jobForm, setJobForm] = useState({ name: "", customer: "", sourceUrl: "", machineType: defaultMachineNames[0], machineRunTimeMinutes: "0", setupTimeMinutes: "0", labourTimeMinutes: "0", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Pending" });
   const [jobMaterialEntries, setJobMaterialEntries] = useState<Array<{ materialId: string; usageQuantity: string }>>([]);
   const [billingSettings, setBillingSettings] = useState<BillingSettings>(blankBillingSettings());
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [jobEditorMode, setJobEditorMode] = useState<"none" | "edit" | "create" | "invoice">("none");
-  const [selectedJobMaterialEntries, setSelectedJobMaterialEntries] = useState<Array<{ materialId: string; usageQuantity: string }>>([]);
-  const [selectedJobForm, setSelectedJobForm] = useState({ name: "", customer: "", sourceUrl: "", machineType: defaultMachineNames[0], machineRunTimeMinutes: "", setupTimeMinutes: "", postProcessingMinutes: "", labourTimeMinutes: "", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Pending" });
-  const [newJobForm, setNewJobForm] = useState({ name: "", customer: "", sourceUrl: "", machineType: defaultMachineNames[0], machineRunTimeMinutes: "0", setupTimeMinutes: "0", postProcessingMinutes: "0", labourTimeMinutes: "0", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Quote Draft" });
-  const [newJobMaterialEntries, setNewJobMaterialEntries] = useState<Array<{ materialId: string; usageQuantity: string }>>([]);
+  const [jobCreationError, setJobCreationError] = useState("");
+  const [jobCreationStatus, setJobCreationStatus] = useState("");
+  const [selectedJobMaterialEntries, setSelectedJobMaterialEntries] = useState<Array<{ materialId: string; usageQuantity: string; usageUnit?: string }>>([]);
+  const [selectedJobForm, setSelectedJobForm] = useState({ name: "", customer: "", sourceUrl: "", machineType: defaultMachineNames[0], machineRunTimeMinutes: "", setupTimeMinutes: "", labourTimeMinutes: "", itemCount: "1", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Pending" });
+  const [newJobForm, setNewJobForm] = useState({ name: "", customer: "", sourceUrl: "", machineType: defaultMachineNames[0], machineRunTimeMinutes: "0", setupTimeMinutes: "0", labourTimeMinutes: "0", itemCount: "1", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Quote Draft" });
+  const [newJobMaterialEntries, setNewJobMaterialEntries] = useState<Array<{ materialId: string; usageQuantity: string; usageUnit?: string }>>([]);
   const [editingMachineName, setEditingMachineName] = useState<string | null>(null);
   const [showMachineEditor, setShowMachineEditor] = useState(false);
   const [machineForm, setMachineForm] = useState({ name: "", wattage: "0", purchaseDate: "", depreciationCost: "0", replacementRunHours: "0", manualRunHours: "0" });
@@ -284,6 +289,7 @@ function App() {
   const [jobSearchTerm, setJobSearchTerm] = useState("");
   const [jobStatusFilter, setJobStatusFilter] = useState<(typeof jobWorkflowStatusOptions)[number]>("All");
   const [jobMachineFilter, setJobMachineFilter] = useState("All");
+  const [jobGroupState, setJobGroupState] = useState<Record<string, boolean>>({ Pending: true });
   const [reportStartDate, setReportStartDate] = useState(initialReportStartDate);
   const [reportEndDate, setReportEndDate] = useState(initialReportEndDate);
   const [reportStatusFilter, setReportStatusFilter] = useState<(typeof jobWorkflowStatusOptions)[number]>("All");
@@ -354,7 +360,7 @@ function App() {
     ]);
     const normalizedJobs = normalizeJobsForUi(jobsData);
     let finalMaterials = materialsData;
-    if (!finalMaterials.length) {
+    if (!finalMaterials.length && currentUser.role === "Owner") {
       await api.seedMaterials();
       finalMaterials = await api.getMaterials();
     }
@@ -365,10 +371,15 @@ function App() {
     setSavedEstimateTemplates(templatesData);
     setBillingAuditLogs(auditData);
     if (!jobMaterialEntries.length && finalMaterials.length) {
-      setJobMaterialEntries([{ materialId: finalMaterials[0].id, usageQuantity: "100" }]);
+      setJobMaterialEntries([{ materialId: finalMaterials[0].id, usageQuantity: "" }]);
     }
   };
 
+  const createMaterialForJob = async (payload: Partial<Material>) => {
+    const material = await api.createMaterial(payload) as Material;
+    setMaterials((current) => [...current.filter((entry) => entry.id !== material.id), material]);
+    return material;
+  };
 
   const loadBillingSettings = async () => {
     try {
@@ -390,7 +401,8 @@ function App() {
           setBillingSettings(normalized);
           saveBillingSettingsToLocalBackup(normalized);
           setBillingSaveMessage("Billing and equipment settings from your local browser backup were saved to the database.");
-        } catch (_error) {
+        } catch (error) {
+          handleError(error, "Could not save billing settings from the local browser backup.", "Save local billing settings");
           setBillingSaveMessage("Backend returned no billing settings. Loaded your local browser backup, but saving it to the database failed.");
         }
         return;
@@ -398,7 +410,8 @@ function App() {
 
       setBillingSettings(blankBillingSettings());
       setBillingSaveMessage("No saved billing settings found yet. Save billing once to persist it.");
-    } catch (_error) {
+    } catch (error) {
+      handleError(error, "Could not load billing settings from backend.", "Load billing settings");
       const localBackup = readBillingSettingsFromLocalBackup();
       if (localBackup) {
         setBillingSettings(localBackup);
@@ -411,9 +424,9 @@ function App() {
   };
 
   useEffect(() => {
-    loadData().catch(() => undefined);
-    loadBillingSettings().catch(() => undefined);
-    api.getBambuDashboard().then(setBambuDashboard).catch(() => undefined);
+    loadData().catch((error) => { handleError(error, "Could not load application data.", "Load application data"); });
+    loadBillingSettings().catch((error) => { handleError(error, "Could not load billing settings.", "Load billing settings"); });
+    api.getBambuDashboard().then(setBambuDashboard).catch((error) => { handleError(error, "Could not load equipment status.", "Load equipment status"); });
   }, []);
 
   const applyBambuDashboardUpdate = (payload: BambuDashboardPayload, force = false) => {
@@ -455,7 +468,7 @@ function App() {
 
     const refreshIfVisible = () => {
       if (document.visibilityState !== "visible") return;
-      refreshBambuDashboard().catch(() => undefined);
+      refreshBambuDashboard().catch((error) => { handleError(error, "Could not refresh equipment status.", "Refresh equipment status"); });
     };
 
     refreshIfVisible();
@@ -491,7 +504,8 @@ function App() {
       .then(({ imageUrl }) => {
         if (!cancelled) setModelPreviewByJob((current) => ({ ...current, [id]: { sourceUrl, imageUrl, loading: false } }));
       })
-      .catch(() => {
+      .catch((error) => {
+        handleError(error, "Could not refresh the model preview.", "Refresh job source image");
         if (!cancelled) setModelPreviewByJob((current) => ({ ...current, [id]: { sourceUrl, imageUrl: cachedUrl, loading: false } }));
       });
 
@@ -516,9 +530,9 @@ function App() {
       machineType: selectedJob.machineType || machineOptions[0],
       machineRunTimeMinutes: String(Number(selectedJob.machineRunTimeMinutes ?? selectedJob.estTimeMinutes ?? 0)),
       setupTimeMinutes: String(selectedJob.setupTimeMinutes ?? 0),
-      postProcessingMinutes: String(selectedJob.postProcessingMinutes ?? 0),
-      labourTimeMinutes: String(selectedJob.labourTimeMinutes ?? selectedJob.estTimeMinutes ?? 0),
-      dueDate: selectedJob.dueDate ? String(selectedJob.dueDate).slice(0, 10) : "",
+      labourTimeMinutes: String(Number(selectedJob.labourTimeMinutes ?? selectedJob.estTimeMinutes ?? 0) + Number(selectedJob.postProcessingMinutes ?? 0)),
+      itemCount: String(selectedJob.itemCount ?? 1),
+      dueDate: selectedJob.dueDate ? formatISODate(selectedJob.dueDate) : "",
       queuePosition: String(selectedJob.queuePosition ?? 0),
       qaChecklistText: checklistLines,
       qaPassed: Boolean(selectedJob.qaPassed),
@@ -537,12 +551,13 @@ function App() {
     setSelectedJobMaterialEntries((selectedJob.materials || []).map((entry) => ({
       materialId: entry.materialId,
       usageQuantity: String(entry.usageQuantity || 0),
+      usageUnit: entry.usageUnit || getBaseUnit(entry.material?.unit),
     })));
-  }, [selectedJob?.id, selectedJob?.name, selectedJob?.customer, selectedJob?.sourceUrl, selectedJob?.machineType, selectedJob?.estTimeMinutes, selectedJob?.machineRunTimeMinutes, selectedJob?.setupTimeMinutes, selectedJob?.postProcessingMinutes, selectedJob?.labourTimeMinutes, selectedJob?.dueDate, selectedJob?.queuePosition, selectedJob?.qaChecklist, selectedJob?.qaPassed, selectedJob?.reworkCost, selectedJob?.reworkNotes, selectedJob?.failureReason, selectedJob?.failureWasteGrams, selectedJob?.failureCost, selectedJob?.isRush, selectedJob?.setupFee, selectedJob?.deliveryCharge, selectedJob?.paymentStatus, selectedJob?.depositPaidAmount, selectedJob?.status, selectedJob?.materials]);
+  }, [selectedJob?.id, selectedJob?.name, selectedJob?.customer, selectedJob?.sourceUrl, selectedJob?.machineType, selectedJob?.estTimeMinutes, selectedJob?.machineRunTimeMinutes, selectedJob?.setupTimeMinutes, selectedJob?.postProcessingMinutes, selectedJob?.labourTimeMinutes, selectedJob?.itemCount, selectedJob?.dueDate, selectedJob?.queuePosition, selectedJob?.qaChecklist, selectedJob?.qaPassed, selectedJob?.reworkCost, selectedJob?.reworkNotes, selectedJob?.failureReason, selectedJob?.failureWasteGrams, selectedJob?.failureCost, selectedJob?.isRush, selectedJob?.setupFee, selectedJob?.deliveryCharge, selectedJob?.paymentStatus, selectedJob?.depositPaidAmount, selectedJob?.status, selectedJob?.materials]);
 
   useEffect(() => {
     if (!newJobMaterialEntries.length && materials.length) {
-      setNewJobMaterialEntries([{ materialId: materials[0].id, usageQuantity: "" }]);
+      setNewJobMaterialEntries([{ materialId: materials[0].id, usageQuantity: "", usageUnit: getBaseUnit(materials[0].unit) }]);
     }
   }, [materials, newJobMaterialEntries.length]);
 
@@ -565,7 +580,7 @@ function App() {
         || String(job.customer || "").toLowerCase().includes(normalizedSearch)
         || String(job.jobNumber || "").toLowerCase().includes(normalizedSearch);
       return matchesStatus && matchesMachine && matchesSearch;
-    });
+    }).sort((left, right) => new Date(String(right.createdAt || 0)).getTime() - new Date(String(left.createdAt || 0)).getTime());
   }, [jobs, jobMachineFilter, jobSearchTerm, jobStatusFilter]);
   const estimateTemplates = useMemo(
     () => jobs
@@ -573,6 +588,13 @@ function App() {
       .sort((left, right) => new Date(String(right.updatedAt || right.createdAt || 0)).getTime() - new Date(String(left.updatedAt || left.createdAt || 0)).getTime()),
     [jobs],
   );
+  const filteredJobGroups = useMemo(() => {
+    const groups = new Map<string, Job[]>();
+    filteredJobs.forEach((job) => groups.set(job.status, [...(groups.get(job.status) || []), job]));
+    return Array.from(groups.entries())
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([status, statusJobs]) => [status, statusJobs] as const);
+  }, [filteredJobs]);
   const adminBackgroundColor = normalizeHexColor(billingSettings.adminBackgroundColor, DEFAULT_ADMIN_BACKGROUND_COLOR);
   const adminTextColor = normalizeHexColor(billingSettings.adminTextColor, DEFAULT_ADMIN_TEXT_COLOR);
   const siteInputColor = normalizeHexColor(billingSettings.siteInputColor, DEFAULT_SITE_INPUT_COLOR);
@@ -655,7 +677,7 @@ function App() {
     for (let offset = 0; offset < SCHEDULE_HORIZON_DAYS; offset += 1) {
       const date = new Date(start);
       date.setDate(start.getDate() + offset);
-      dayMap.set(date.toISOString().slice(0, 10), {
+      dayMap.set(formatISODate(date), {
         date,
         dueCount: 0,
         projectedCount: 0,
@@ -665,7 +687,7 @@ function App() {
 
     queuedJobs.forEach((job) => {
       if (!job.dueDate) return;
-      const dueKey = new Date(job.dueDate).toISOString().slice(0, 10);
+      const dueKey = formatISODate(new Date(job.dueDate));
       const day = dayMap.get(dueKey);
       if (!day) return;
       day.dueCount += 1;
@@ -674,7 +696,7 @@ function App() {
 
     machineQueueProjections.forEach((group) => {
       group.projectedJobs.forEach(({ projectedCompletion }) => {
-        const projectedKey = projectedCompletion.toISOString().slice(0, 10);
+        const projectedKey = formatISODate(projectedCompletion);
         const day = dayMap.get(projectedKey);
         if (!day) return;
         day.projectedCount += 1;
@@ -753,14 +775,14 @@ function App() {
     }
   }, [machineOptions, jobForm.machineType, newJobForm.machineType, selectedJobForm.machineType]);
 
-  const toApiJobMaterials = (entries: Array<{ materialId: string; usageQuantity: string }>) => entries
+  const toApiJobMaterials = (entries: Array<{ materialId: string; usageQuantity: string; usageUnit?: string }>) => entries
     .filter((entry) => entry.materialId)
     .map((entry) => {
       const selectedMaterial = materials.find((material) => material.id === entry.materialId);
       return {
         materialId: entry.materialId,
         usageQuantity: Number(entry.usageQuantity || 0),
-        usageUnit: "g",
+        usageUnit: entry.usageUnit || getBaseUnit(selectedMaterial?.unit),
         usageUnitCost: Number(selectedMaterial?.costPerUnit || 0),
       };
     });
@@ -787,8 +809,9 @@ function App() {
         estTimeMinutes: parsePrintTimeToMinutes(jobForm.machineRunTimeMinutes),
         machineRunTimeMinutes: parsePrintTimeToMinutes(jobForm.machineRunTimeMinutes),
         setupTimeMinutes: Number(jobForm.setupTimeMinutes || 0),
-        postProcessingMinutes: Number(jobForm.postProcessingMinutes || 0),
+        postProcessingMinutes: 0,
         labourTimeMinutes: Number(jobForm.labourTimeMinutes || 0),
+        itemCount: 1,
         dueDate: jobForm.dueDate || null,
         queuePosition: Number(jobForm.queuePosition || 0),
         qaChecklist: toChecklistArray(jobForm.qaChecklistText),
@@ -812,12 +835,13 @@ function App() {
       const createdForUi = normalizeJobsForUi([created])[0];
       setJobs((current) => [createdForUi, ...current.filter((job) => job.id !== createdForUi.id)]);
 
-      setJobForm({ name: "", customer: "", sourceUrl: "", machineType: machineOptions[0] || "Other", machineRunTimeMinutes: "0", setupTimeMinutes: "0", postProcessingMinutes: "0", labourTimeMinutes: "0", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Pending" });
+      setJobForm({ name: "", customer: "", sourceUrl: "", machineType: machineOptions[0] || "Other", machineRunTimeMinutes: "0", setupTimeMinutes: "0", labourTimeMinutes: "0", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Pending" });
       setJobMaterialEntries([]);
 
       try {
         await loadData();
-      } catch {
+      } catch (error) {
+        handleError(error, "Could not refresh job data after creation.", "Reload jobs after create");
         const jobsData = await api.getJobs();
         setJobs(normalizeJobsForUi(jobsData));
       }
@@ -829,17 +853,17 @@ function App() {
         setShowCustomerCaptureModal(true);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to create job";
-      setDashboardJobMessage(message);
+      setDashboardJobMessage(handleError(error, "Failed to create job.", "Create dashboard job"));
     } finally {
       setIsCreatingDashboardJob(false);
     }
   };
 
   const openNewJobEditor = () => {
+    setJobCreationError("");
     setJobEditorMode("create");
-    setNewJobForm({ name: "", customer: "", sourceUrl: "", machineType: machineOptions[0] || "Other", machineRunTimeMinutes: "0", setupTimeMinutes: "0", postProcessingMinutes: "0", labourTimeMinutes: "0", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Quote Draft" });
-    setNewJobMaterialEntries(materials.length ? [{ materialId: materials[0].id, usageQuantity: "" }] : []);
+    setNewJobForm({ name: "", customer: "", sourceUrl: "", machineType: machineOptions[0] || "Other", machineRunTimeMinutes: "0", setupTimeMinutes: "0", labourTimeMinutes: "0", itemCount: "1", dueDate: "", queuePosition: "0", qaChecklistText: "", qaPassed: false, reworkCost: "0", reworkNotes: "", failureReason: "", failureWasteGrams: "0", failureCost: "0", isRush: false, setupFee: "0", deliveryCharge: "0", paymentStatus: "Unpaid", depositPaidAmount: "0", status: "Quote Draft" });
+    setNewJobMaterialEntries(materials.length ? [{ materialId: materials[0].id, usageQuantity: "", usageUnit: getBaseUnit(materials[0].unit) }] : []);
     setMakerWorldUrl("");
     setMakerWorldMessage("");
     setModelUrlMessage("");
@@ -849,6 +873,7 @@ function App() {
   };
 
   const applyEstimateTemplate = (template: Job) => {
+    setJobCreationError("");
     setActiveTab("jobs");
     setJobEditorMode("create");
     setNewJobForm({
@@ -858,8 +883,8 @@ function App() {
       machineType: template.machineType || machineOptions[0] || "Other",
       machineRunTimeMinutes: String(template.machineRunTimeMinutes ?? template.estTimeMinutes ?? 0),
       setupTimeMinutes: String(template.setupTimeMinutes ?? 0),
-      postProcessingMinutes: String(template.postProcessingMinutes ?? 0),
-      labourTimeMinutes: String(template.labourTimeMinutes ?? template.estTimeMinutes ?? 0),
+      labourTimeMinutes: String(Number(template.labourTimeMinutes ?? template.estTimeMinutes ?? 0) + Number(template.postProcessingMinutes ?? 0)),
+      itemCount: "1",
       dueDate: "",
       queuePosition: "0",
       qaChecklistText: (template.qaChecklist || []).join("\n"),
@@ -878,8 +903,8 @@ function App() {
     });
     setNewJobMaterialEntries(
       (template.materials || []).length
-        ? (template.materials || []).map((entry) => ({ materialId: entry.materialId, usageQuantity: String(entry.usageQuantity || 0) }))
-        : (materials.length ? [{ materialId: materials[0].id, usageQuantity: "" }] : []),
+        ? (template.materials || []).map((entry) => ({ materialId: entry.materialId, usageQuantity: String(entry.usageQuantity || 0), usageUnit: entry.usageUnit || getBaseUnit(entry.material?.unit) }))
+        : (materials.length ? [{ materialId: materials[0].id, usageQuantity: "", usageUnit: getBaseUnit(materials[0].unit) }] : []),
     );
     setMakerWorldUrl(template.sourceUrl || "");
     setMakerWorldMessage("Estimate template loaded into Add Job. Add customer/details and create job.");
@@ -975,17 +1000,17 @@ function App() {
 
   const createJobFromJobsTab = async (e: FormEvent) => {
     e.preventDefault();
+    setJobCreationError("");
+    setJobCreationStatus("");
     let printTimeMinutes: number;
     let setupTimeMinutes: number;
-    let postProcessingMinutes: number;
     let labourTimeMinutes: number;
     try {
       printTimeMinutes = parsePrintTimeToMinutes(newJobForm.machineRunTimeMinutes);
       setupTimeMinutes = parsePrintTimeToMinutes(newJobForm.setupTimeMinutes);
-      postProcessingMinutes = parsePrintTimeToMinutes(newJobForm.postProcessingMinutes);
       labourTimeMinutes = parsePrintTimeToMinutes(newJobForm.labourTimeMinutes);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Invalid time");
+      setJobCreationError(handleError(error, "Invalid time.", "Parse job runtime"));
       return;
     }
     const rawCustomerName = String(newJobForm.customer || "").trim();
@@ -1000,8 +1025,9 @@ function App() {
         estTimeMinutes: printTimeMinutes,
         machineRunTimeMinutes: printTimeMinutes,
         setupTimeMinutes,
-        postProcessingMinutes,
+        postProcessingMinutes: 0,
         labourTimeMinutes,
+        itemCount: Math.max(1, Math.floor(Number(newJobForm.itemCount) || 1)),
         dueDate: newJobForm.dueDate || null,
         queuePosition: Number(newJobForm.queuePosition || 0),
         qaChecklist: toChecklistArray(newJobForm.qaChecklistText),
@@ -1023,9 +1049,10 @@ function App() {
 
       });
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Failed to create job");
+      setJobCreationError(handleError(error, "Failed to create job.", "Create job"));
       return;
     }
+    setJobCreationStatus(`Job ${created.jobNumber || created.name} created.`);
     setSelectedJobId(created.id);
     setExpandedJobId(created.id);
     await calculateJobCost(created);
@@ -1053,7 +1080,8 @@ function App() {
         setJobEditorMode("none");
       }
       await loadData();
-    } catch (_error) {
+    } catch (error) {
+      handleError(error, "Could not delete job. Please try again.", "Delete job");
       window.alert("Could not delete job. Please try again.");
     }
   };
@@ -1066,14 +1094,26 @@ function App() {
         {
           materialId: selectedMaterial?.id || "",
           usageQuantity: "",
+          usageUnit: getBaseUnit(selectedMaterial?.unit || "unit"),
         },
       ];
     });
   };
 
-  const updateNewJobMaterialEntry = (index: number, field: "materialId" | "usageQuantity", value: string) => {
+  const updateNewJobMaterialEntry = (index: number, field: "materialId" | "usageQuantity", value: string, usageUnit?: string) => {
     setNewJobMaterialEntries((current) => current.map((entry, entryIndex) => {
       if (entryIndex !== index) return entry;
+      if (field === "materialId") {
+        const selectedMaterial = materials.find((material) => material.id === value);
+        const nextUnit = getBaseUnit(usageUnit || selectedMaterial?.unit || "unit");
+        const currentUnit = getBaseUnit(entry.usageUnit || materials.find((material) => material.id === entry.materialId)?.unit || "unit");
+        return {
+          ...entry,
+          materialId: value,
+          usageQuantity: currentUnit === nextUnit ? entry.usageQuantity : "",
+          usageUnit: nextUnit,
+        };
+      }
       return { ...entry, [field]: value };
     }));
   };
@@ -1085,8 +1125,7 @@ function App() {
   const calculateJobCost = async (job: Job) => {
     const machineRunTimeMinutes = Number(job.machineRunTimeMinutes ?? job.estTimeMinutes ?? 0);
     const setupTimeMinutes = Number(job.setupTimeMinutes ?? 0);
-    const postProcessingMinutes = Number(job.postProcessingMinutes ?? 0);
-    const labourTimeMinutes = Number(job.labourTimeMinutes ?? job.estTimeMinutes ?? 0);
+    const labourTimeMinutes = Number(job.labourTimeMinutes ?? job.estTimeMinutes ?? 0) + Number(job.postProcessingMinutes ?? 0);
     try {
       await api.calculateCost(job.id, {
         mode: getJobMode(job.machineType),
@@ -1094,7 +1133,7 @@ function App() {
         isRush: Boolean(job.isRush),
         machineRunTimeMinutes,
         setupTimeMinutes,
-        postProcessingMinutes,
+        postProcessingMinutes: 0,
         labourTimeMinutes,
         materials: (job.materials || []).map((entry) => ({
           materialId: entry.materialId,
@@ -1108,7 +1147,8 @@ function App() {
         isDelivery: Number(job.deliveryCharge || 0) > 0,
       });
       await loadData();
-    } catch (_error) {
+    } catch (error) {
+      handleError(error, "Could not calculate cost. Please check backend status and try again.", "Calculate job cost");
       window.alert("Could not calculate cost. Please check backend status and try again.");
     }
   };
@@ -1122,8 +1162,9 @@ function App() {
       estTimeMinutes: Number(job.machineRunTimeMinutes ?? job.estTimeMinutes ?? 0),
       machineRunTimeMinutes: Number(job.machineRunTimeMinutes ?? job.estTimeMinutes ?? 0),
       setupTimeMinutes: Number(job.setupTimeMinutes ?? 0),
-      postProcessingMinutes: Number(job.postProcessingMinutes ?? 0),
-      labourTimeMinutes: Number(job.labourTimeMinutes ?? (Number(job.setupTimeMinutes ?? 0) + Number(job.postProcessingMinutes ?? 0))),
+      postProcessingMinutes: 0,
+      labourTimeMinutes: Number(job.labourTimeMinutes ?? job.estTimeMinutes ?? 0) + Number(job.postProcessingMinutes ?? 0),
+      itemCount: Math.max(1, Math.floor(Number(job.itemCount) || 1)),
       dueDate: job.dueDate || null,
       queuePosition: Number(job.queuePosition || 0),
       qaChecklist: job.qaChecklist || [],
@@ -1184,7 +1225,7 @@ function App() {
     } catch (error) {
       setJobFileMessage((current) => ({
         ...current,
-        [job.id]: error instanceof Error ? error.message : "Upload failed. Please try again.",
+        [job.id]: handleError(error, "Upload failed. Please try again.", "Upload job file"),
       }));
     } finally {
       setUploadingJobId(null);
@@ -1205,8 +1246,9 @@ function App() {
         estTimeMinutes: parsePrintTimeToMinutes(selectedJobForm.machineRunTimeMinutes),
         machineRunTimeMinutes: parsePrintTimeToMinutes(selectedJobForm.machineRunTimeMinutes),
         setupTimeMinutes: Number(selectedJobForm.setupTimeMinutes || 0),
-        postProcessingMinutes: Number(selectedJobForm.postProcessingMinutes || 0),
+        postProcessingMinutes: 0,
         labourTimeMinutes: Number(selectedJobForm.labourTimeMinutes || 0),
+        itemCount: Math.max(1, Math.floor(Number(selectedJobForm.itemCount) || 1)),
         dueDate: selectedJobForm.dueDate || null,
         queuePosition: Number(selectedJobForm.queuePosition || 0),
         qaChecklist: toChecklistArray(selectedJobForm.qaChecklistText),
@@ -1244,8 +1286,7 @@ function App() {
       }
       setJobEditorMode("none");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to save job";
-      window.alert(message);
+      window.alert(handleError(error, "Failed to save job.", "Save job"));
     }
   };
 
@@ -1256,7 +1297,8 @@ function App() {
         ...current,
         {
           materialId: selectedMaterial?.id || "",
-          usageQuantity: "100",
+          usageQuantity: "",
+          usageUnit: getBaseUnit(selectedMaterial?.unit || "unit"),
         },
       ];
     });
@@ -1265,6 +1307,17 @@ function App() {
   const updateSelectedJobMaterialEntry = (index: number, field: "materialId" | "usageQuantity", value: string) => {
     setSelectedJobMaterialEntries((current) => current.map((entry, entryIndex) => {
       if (entryIndex !== index) return entry;
+      if (field === "materialId") {
+        const selectedMaterial = materials.find((material) => material.id === value);
+        const nextUnit = getBaseUnit(selectedMaterial?.unit || "unit");
+        const currentUnit = getBaseUnit(entry.usageUnit || materials.find((material) => material.id === entry.materialId)?.unit || "unit");
+        return {
+          ...entry,
+          materialId: value,
+          usageQuantity: currentUnit === nextUnit ? entry.usageQuantity : "",
+          usageUnit: nextUnit,
+        };
+      }
       return { ...entry, [field]: value };
     }));
   };
@@ -1284,7 +1337,7 @@ function App() {
       setBillingSaveMessage("Billing settings saved.");
     } catch (error) {
       saveBillingSettingsToLocalBackup(billingSettings);
-      const message = error instanceof Error ? error.message : "Could not save billing settings.";
+      const message = handleError(error, "Could not save billing settings.", "Save billing settings");
       setBillingSaveMessage(`${message} Local browser backup was updated.`);
     } finally {
       setSavingBilling(false);
@@ -1328,7 +1381,7 @@ function App() {
         ...current,
         {
           materialId: selectedMaterial?.id || "",
-          usageQuantity: "100",
+          usageQuantity: "",
         },
       ];
     });
@@ -1345,7 +1398,6 @@ function App() {
     setJobMaterialEntries((current) => current.filter((_, entryIndex) => entryIndex !== index));
   };
 
-  const formatCurrency = (value?: number | null) => `£${(value ?? 0).toFixed(2)}`;
   const calculateRuntimeBreakdown = (job: Job) => computeRuntimeBreakdown(job, billingSettings);
   const getInvoiceChargeBreakdown = (job: Job) => computeInvoiceChargeBreakdown(job, billingSettings);
   const getBaseCostTotal = (job: Job) => Number(job.cost?.totalCost ?? 0);
@@ -1536,13 +1588,13 @@ function App() {
         job.customer || "",
         job.machineType,
         job.status,
-        job.createdAt ? String(job.createdAt).slice(0, 10) : "",
-        job.dueDate ? String(job.dueDate).slice(0, 10) : "",
+        job.createdAt ? formatISODate(job.createdAt) : "",
+        job.dueDate ? formatISODate(job.dueDate) : "",
         String(Number(job.machineRunTimeMinutes ?? job.estTimeMinutes ?? 0)),
         String(Number(job.labourTimeMinutes ?? job.estTimeMinutes ?? 0)),
-        String(baseCost.toFixed(2)),
-        String(customerCharge.toFixed(2)),
-        String(profit.toFixed(2)),
+        formatNumber(baseCost),
+        formatNumber(customerCharge),
+        formatNumber(profit),
       ].join(",");
     });
 
@@ -1575,6 +1627,14 @@ function App() {
     await refreshBambuDashboard(true);
     setBambuMessage(`${eventType} event ingested.`);
   };
+  const applyGramMaterialEstimate = (amount: number) => {
+    const gramMaterial = materials.find((material) => getBaseUnit(material.unit) === "g");
+    if (!gramMaterial) return;
+    setNewJobMaterialEntries((current) => {
+      const estimate = { materialId: gramMaterial.id, usageQuantity: String(amount), usageUnit: "g" };
+      return current.length ? current.map((entry, index) => index === 0 ? estimate : entry) : [estimate];
+    });
+  };
   const importMakerWorldMetadata = async () => {
     const payload = await api.importMakerWorldMetadata(makerWorldUrl);
     setMakerWorldMetadata(payload);
@@ -1599,11 +1659,17 @@ function App() {
           machineRunTimeMinutes: data.printMinutes !== null ? String(data.printMinutes) : current.machineRunTimeMinutes,
         }));
         if (data.filaments.length && materials.length) {
-          // Unmatched filaments fall back to the default (first) material.
-          setNewJobMaterialEntries(data.filaments.map((filament) => ({
-            materialId: (findMatchingMaterial(materials, filament) || materials[0]).id,
-            usageQuantity: filament.grams !== null ? String(filament.grams) : "",
-          })));
+          setNewJobMaterialEntries(data.filaments.map((filament) => {
+            const matchedMaterial = findMatchingMaterial(materials, filament);
+            const gramMaterial = matchedMaterial && getBaseUnit(matchedMaterial.unit) === "g"
+              ? matchedMaterial
+              : materials.find((material) => getBaseUnit(material.unit) === "g");
+            return {
+              materialId: gramMaterial?.id || "",
+              usageQuantity: filament.grams !== null ? String(filament.grams) : "",
+              usageUnit: "g",
+            };
+          }));
         }
         setMakerWorldUrl(data.modelUrl || url);
         setMakerWorldImportPreview(data.previewImageUrl);
@@ -1615,7 +1681,8 @@ function App() {
           data.filamentColours.length ? data.filamentColours.join(", ") : "",
         ].filter(Boolean);
         setModelUrlMessage(`Imported "${data.title}"${parts.length ? ` — ${parts.join(" · ")}` : ""}.${data.missing.length ? ` Not available: ${data.missing.join(", ")}.` : ""}`);
-      } catch {
+      } catch (error) {
+        handleError(error, "MakerWorld details are unavailable.", "Import MakerWorld model details");
         try {
           const { jobName, modelUrl } = parseMakerWorldUrl(url);
           setNewJobForm((current) => ({ ...current, name: jobName, sourceUrl: modelUrl }));
@@ -1623,7 +1690,7 @@ function App() {
           setMakerWorldImportPreview(null);
           setModelUrlMessage(`Imported "${jobName}" from URL (MakerWorld details unavailable).`);
         } catch (error) {
-          setModelUrlMessage(error instanceof Error ? error.message : "MakerWorld import failed");
+          setModelUrlMessage(handleError(error, "MakerWorld import failed.", "Parse MakerWorld URL"));
         }
       } finally {
         setIsLookingUpModelName(false);
@@ -1638,7 +1705,7 @@ function App() {
       setMakerWorldUrl(result.url);
       setModelUrlMessage(`Found “${result.title}” on ${result.source}. Check the name before saving.`);
     } catch (error) {
-      setModelUrlMessage(error instanceof Error ? error.message : "Could not read the model page. Enter the name manually and keep the link.");
+      setModelUrlMessage(handleError(error, "Could not read the model page. Enter the name manually and keep the link.", "Look up model title"));
     } finally {
       setIsLookingUpModelName(false);
     }
@@ -1646,7 +1713,7 @@ function App() {
   useEffect(() => {
     fetchVersionInfo()
       .then((info) => { setVersionInfo(info); setVersionError(""); })
-      .catch((error) => setVersionError(error instanceof Error ? error.message : "Failed to load version information"));
+      .catch((error) => setVersionError(handleError(error, "Failed to load version information.", "Load version information")));
   }, []);
   const importMakerWorldAutofill = async () => {
     const payload = await api.autofillMakerWorldJob(makerWorldUrl);
@@ -1662,19 +1729,13 @@ function App() {
         machineType: payload.jobDraft.machineType,
         machineRunTimeMinutes: String(payload.jobDraft.machineRunTimeMinutes),
         setupTimeMinutes: String(nextSetup),
-        postProcessingMinutes: String(nextPost),
-        labourTimeMinutes: String(nextLabour),
+        labourTimeMinutes: String(nextLabour + nextPost),
         status: payload.jobDraft.status,
         reworkNotes: [current.reworkNotes, payload.jobDraft.notes].filter(Boolean).join("\n"),
       };
     });
     if (payload.jobDraft.suggestedMaterialGrams > 0) {
-      setNewJobMaterialEntries((current) => {
-        if (!current.length && materials.length) {
-          return [{ materialId: materials[0].id, usageQuantity: String(payload.jobDraft.suggestedMaterialGrams) }];
-        }
-        return current.map((entry, index) => index === 0 ? { ...entry, usageQuantity: String(payload.jobDraft.suggestedMaterialGrams) } : entry);
-      });
+      applyGramMaterialEstimate(payload.jobDraft.suggestedMaterialGrams);
     }
     setJobEditorMode("create");
     setMakerWorldMessage("MakerWorld job autofill applied to Add Job form.");
@@ -1693,8 +1754,7 @@ function App() {
         sourceUrl: payload.metadata.url || current.sourceUrl,
         machineRunTimeMinutes: String(estimatedRuntime),
         setupTimeMinutes: String(estimatedSetup),
-        postProcessingMinutes: String(estimatedPost),
-        labourTimeMinutes: String(estimatedLabour),
+        labourTimeMinutes: String(estimatedLabour + estimatedPost),
         reworkNotes: [
           current.reworkNotes,
           `Print profile: ${payload.profile.profileName}`,
@@ -1703,12 +1763,7 @@ function App() {
       };
     });
     if (payload.profile.estimatedMaterialGrams > 0) {
-      setNewJobMaterialEntries((current) => {
-        if (!current.length && materials.length) {
-          return [{ materialId: materials[0].id, usageQuantity: String(payload.profile.estimatedMaterialGrams) }];
-        }
-        return current.map((entry, index) => index === 0 ? { ...entry, usageQuantity: String(payload.profile.estimatedMaterialGrams) } : entry);
-      });
+      applyGramMaterialEstimate(payload.profile.estimatedMaterialGrams);
     }
     setJobEditorMode("create");
     setMakerWorldMessage("MakerWorld print profile imported for costing estimation.");
@@ -1728,9 +1783,11 @@ function App() {
       machineType: newJobForm.machineType,
       machineRunTimeMinutes: parsePrintTimeToMinutes(newJobForm.machineRunTimeMinutes),
       setupTimeMinutes: Number(newJobForm.setupTimeMinutes || 0),
-      postProcessingMinutes: Number(newJobForm.postProcessingMinutes || 0),
+      postProcessingMinutes: 0,
       labourTimeMinutes: Number(newJobForm.labourTimeMinutes || 0),
-      suggestedMaterialGrams: Number(newJobMaterialEntries[0]?.usageQuantity || 0),
+      suggestedMaterialGrams: getBaseUnit(newJobMaterialEntries[0]?.usageUnit) === "g"
+        ? Number(newJobMaterialEntries[0]?.usageQuantity || 0)
+        : 0,
       notes: String(newJobForm.reworkNotes || ""),
       lastEstimatedBaseCost: base,
       lastEstimatedCharge: charge,
@@ -1750,17 +1807,11 @@ function App() {
       machineType: template.machineType,
       machineRunTimeMinutes: String(template.machineRunTimeMinutes || 0),
       setupTimeMinutes: String(template.setupTimeMinutes || 0),
-      postProcessingMinutes: String(template.postProcessingMinutes || 0),
-      labourTimeMinutes: String(template.labourTimeMinutes || 0),
+      labourTimeMinutes: String(Number(template.labourTimeMinutes || 0) + Number(template.postProcessingMinutes || 0)),
     }));
 
     if (template.suggestedMaterialGrams > 0) {
-      setNewJobMaterialEntries((current) => {
-        if (!current.length && materials.length) {
-          return [{ materialId: materials[0].id, usageQuantity: String(template.suggestedMaterialGrams) }];
-        }
-        return current.map((entry, index) => index === 0 ? { ...entry, usageQuantity: String(template.suggestedMaterialGrams) } : entry);
-      });
+      applyGramMaterialEstimate(template.suggestedMaterialGrams);
     }
 
     await api.updateEstimateTemplate(template.id, { markUsed: true } as Partial<EstimateTemplate>);
@@ -1812,7 +1863,7 @@ function App() {
     await loadData();
   };
 
-  const printInvoice = (job: Job) => openInvoicePrintWindow(job, { billingSettings, businessDisplayName, selectedCustomerProfile, formatCurrency });
+  const printInvoice = (job: Job) => openInvoicePrintWindow(job, { billingSettings, businessDisplayName, selectedCustomerProfile });
 
   const startEditingCustomer = (customer: Customer) => {
     setActiveTab("customers");
@@ -1959,7 +2010,7 @@ function App() {
       window.URL.revokeObjectURL(url);
       setBackupMessage(`Backup downloaded with ${selectedBackupSections.length} section${selectedBackupSections.length === 1 ? "" : "s"}.`);
     } catch (error) {
-      setBackupMessage(error instanceof Error ? error.message : "Failed to download backup.");
+      setBackupMessage(handleError(error, "Failed to download backup.", "Download backup"));
     }
   };
 
@@ -2076,12 +2127,13 @@ function App() {
         throw new Error("This file is not a supported MakerFlow backup.");
       }
     } catch (error) {
-      setBackupMessage(error instanceof Error ? error.message : "Failed to restore backup.");
+      setBackupMessage(handleError(error, "Failed to restore backup.", "Restore backup"));
     }
   };
 
   return (
     <div className="app-theme min-h-screen bg-slate-950 text-slate-100" style={appThemeStyle}>
+      <p role="status" aria-live="polite" className="sr-only">{jobCreationStatus}</p>
       <div className="mx-auto max-w-7xl p-6">
         <header className="mb-8 flex items-center justify-between gap-4 no-print">
           <button
@@ -2125,14 +2177,14 @@ function App() {
         </header>
 
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3 no-print">
-          <nav className="flex flex-wrap gap-3">
-            {(["dashboard", "jobs", "reports", "materials", "machines", "customers", "suppliers", "billing", "admin", "help"] as const).map((tab) => (
-              <button key={tab} onClick={() => setActiveTab(tab)} className={`rounded-full px-4 py-2 text-sm capitalize ${activeTab === tab ? "bg-cyan-600 text-white" : "bg-slate-900 text-slate-300"}`}>
-                {tab === "jobs" ? "Production Jobs" : tab === "machines" ? "Equipment" : tab}
+          <nav aria-label="Main navigation" className="flex flex-wrap gap-3">
+            {(["dashboard", "jobs", "materials", "machines", "customers", "suppliers", "billing", "reports", "admin", "help"] as const).map((tab) => (
+              <button key={tab} type="button" aria-current={activeTab === tab ? "page" : undefined} onClick={() => setActiveTab(tab)} className={`rounded-full px-4 py-2 text-sm capitalize ${activeTab === tab ? "bg-cyan-600 text-white" : "bg-slate-900 text-slate-300"}`}>
+                {tab === "machines" ? "Equipment" : tab}
               </button>
             ))}
           </nav>
-          <div className="rounded-full border border-slate-800 bg-slate-900 px-4 py-2 text-sm text-slate-300 inline-flex">{jobs.length} production jobs</div>
+          <div className="rounded-full border border-slate-800 bg-slate-900 px-4 py-2 text-sm text-slate-300 inline-flex">{jobs.length} jobs</div>
         </div>
 
         {activeTab === "dashboard" && (
@@ -2156,7 +2208,6 @@ function App() {
             jobsWaitingPayment={jobsWaitingPayment}
             jobsWaitingDispatch={jobsWaitingDispatch}
             recentJobs={recentJobs}
-            formatCurrency={formatCurrency}
             getInvoiceChargeBreakdown={getInvoiceChargeBreakdown}
             calculateJobCost={calculateJobCost}
             getCostButtonLabel={getCostButtonLabel}
@@ -2188,7 +2239,6 @@ function App() {
             exportReportCsv={exportReportCsv}
             getBaseCostTotal={getBaseCostTotal}
             getCustomerCharge={(job) => Number(getInvoiceChargeBreakdown(job).customerCharge || 0)}
-            formatCurrency={formatCurrency}
           />
         )}
 
@@ -2206,68 +2256,97 @@ function App() {
               machineOptions={machineOptions}
               filteredJobs={filteredJobs}
               jobs={jobs}
-              estimateTemplates={estimateTemplates}
-              applyEstimateTemplate={applyEstimateTemplate}
-              queuedJobs={queuedJobs}
-              getDueRiskLabel={getDueRiskLabel}
-            />
-            <div className="mt-6 grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-              <div className="space-y-3">
-                {filteredJobs.map((job) => (
-                  <JobCard
-                    key={job.id}
-                    job={job}
-                    expandedJobId={expandedJobId}
-                    setExpandedJobId={setExpandedJobId}
-                    selectedJobId={selectedJobId}
-                    setSelectedJobId={setSelectedJobId}
-                    jobEditorMode={jobEditorMode}
-                    setJobEditorMode={setJobEditorMode}
-                    selectedJob={selectedJob}
-                    selectedJobForm={selectedJobForm}
-                    setSelectedJobForm={setSelectedJobForm}
-                    selectedCustomerProfile={selectedCustomerProfile}
-                    billingSettings={billingSettings}
-                    businessDisplayName={businessDisplayName}
-                    machineOptions={machineOptions}
-                    materials={materials}
-                    selectedJobMaterialEntries={selectedJobMaterialEntries}
-                    addSelectedJobMaterialEntry={addSelectedJobMaterialEntry}
-                    updateSelectedJobMaterialEntry={updateSelectedJobMaterialEntry}
-                    removeSelectedJobMaterialEntry={removeSelectedJobMaterialEntry}
-                    jobStatusOptions={jobStatusOptions}
-                    paymentStatusOptions={paymentStatusOptions}
-                    formatCurrency={formatCurrency}
-                    getBaseCostTotal={getBaseCostTotal}
-                    getProfitTotal={getProfitTotal}
-                    getInvoiceChargeBreakdown={getInvoiceChargeBreakdown}
-                    calculateRuntimeBreakdown={calculateRuntimeBreakdown}
-                    getCostButtonLabel={getCostButtonLabel}
-                    calculateJobCost={calculateJobCost}
-                    getWorkflowActions={getWorkflowActions}
-                    updateJobStatusQuick={updateJobStatusQuick}
-                    saveSelectedJob={saveSelectedJob}
-                    deleteJob={deleteJob}
-                    printInvoice={printInvoice}
-                    uploadJobFile={uploadJobFile}
-                    uploadingJobId={uploadingJobId}
-                    jobFileMessage={jobFileMessage}
-                    modelPreviewByJob={modelPreviewByJob}
-                    setModelPreviewByJob={setModelPreviewByJob}
-                    getPreviewType={getPreviewType}
-                  />
-                ))}
+                queuedJobs={queuedJobs}
+                getDueRiskLabel={getDueRiskLabel}
+              />
+              <div className="mt-6 space-y-3">
+                {filteredJobGroups.map(([status, statusJobs]) => {
+                  const isOpen = jobGroupState[status] ?? status === "Pending";
+                  return (
+                    <section key={status} className="rounded-2xl border border-slate-800 bg-slate-950">
+                      <button type="button" aria-expanded={isOpen} onClick={() => setJobGroupState((current) => ({ ...current, [status]: !isOpen }))} className="flex w-full items-center justify-between p-4 text-left">
+                        <span className="font-semibold text-white">{status} <span className="ml-2 text-sm font-normal text-slate-400">{statusJobs.length}</span></span>
+                        <span aria-hidden="true" className="text-slate-400">{isOpen ? "−" : "+"}</span>
+                      </button>
+                      {isOpen ? (
+                        <div className="space-y-3 px-4 pb-4">
+                          {statusJobs.map((job) => (
+                            <JobCard
+                              key={job.id}
+                              job={job}
+                              expandedJobId={expandedJobId}
+                              setExpandedJobId={setExpandedJobId}
+                              selectedJobId={selectedJobId}
+                              setSelectedJobId={setSelectedJobId}
+                              jobEditorMode={jobEditorMode}
+                              setJobEditorMode={setJobEditorMode}
+                              selectedJob={selectedJob}
+                              selectedJobForm={selectedJobForm}
+                              setSelectedJobForm={setSelectedJobForm}
+                              selectedCustomerProfile={selectedCustomerProfile}
+                              customers={customers}
+                              billingSettings={billingSettings}
+                              businessDisplayName={businessDisplayName}
+                              machineOptions={machineOptions}
+                              materials={materials}
+                              selectedJobMaterialEntries={selectedJobMaterialEntries}
+                              addSelectedJobMaterialEntry={addSelectedJobMaterialEntry}
+                              updateSelectedJobMaterialEntry={updateSelectedJobMaterialEntry}
+                              removeSelectedJobMaterialEntry={removeSelectedJobMaterialEntry}
+                              jobStatusOptions={jobStatusOptions}
+                              paymentStatusOptions={paymentStatusOptions}
+                              getBaseCostTotal={getBaseCostTotal}
+                              getProfitTotal={getProfitTotal}
+                              getInvoiceChargeBreakdown={getInvoiceChargeBreakdown}
+                              calculateRuntimeBreakdown={calculateRuntimeBreakdown}
+                              getCostButtonLabel={getCostButtonLabel}
+                              calculateJobCost={calculateJobCost}
+                              getWorkflowActions={getWorkflowActions}
+                              updateJobStatusQuick={updateJobStatusQuick}
+                              saveSelectedJob={saveSelectedJob}
+                              deleteJob={deleteJob}
+                              printInvoice={printInvoice}
+                              uploadJobFile={uploadJobFile}
+                              uploadingJobId={uploadingJobId}
+                              jobFileMessage={jobFileMessage}
+                              modelPreviewByJob={modelPreviewByJob}
+                              setModelPreviewByJob={setModelPreviewByJob}
+                              getPreviewType={getPreviewType}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                    </section>
+                  );
+                })}
                 {!filteredJobs.length ? (
                   <div className="rounded-2xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">
                     No jobs match the current filters.
                   </div>
                 ) : null}
               </div>
+              <details className="mt-6 rounded-2xl border border-slate-800 bg-slate-950 p-4">
+                <summary className="cursor-pointer text-sm font-semibold text-white">Estimate catalogue <span className="ml-2 font-normal text-slate-400">{estimateTemplates.length} saved templates</span></summary>
+                <p className="mb-3 mt-3 text-xs text-slate-400">Set any job to status <strong>Estimate Template</strong> to save it in your reusable pricing catalogue.</p>
+                <div className="space-y-2">
+                  {estimateTemplates.slice(0, 8).map((job) => (
+                    <div key={`estimate-template-${job.id}`} className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-sm">
+                      <div>
+                        <p className="font-medium text-white">{job.name}</p>
+                        <p className="text-slate-400">{job.machineType} • Runtime {formatMinutesAsPrintTime(Number(job.machineRunTimeMinutes ?? job.estTimeMinutes ?? 0))} • Labour and processing {Number(job.labourTimeMinutes ?? job.estTimeMinutes ?? 0) + Number(job.postProcessingMinutes ?? 0)} mins</p>
+                      </div>
+                      <button type="button" onClick={() => applyEstimateTemplate(job)} className="rounded-full border border-cyan-700 px-3 py-1 text-xs text-cyan-300">Use template</button>
+                    </div>
+                  ))}
+                  {!estimateTemplates.length ? <p className="text-sm text-slate-400">No estimate templates yet. Open a job and set status to Estimate Template.</p> : null}
+                </div>
+              </details>
 
-              <NewJobDialog
+                <NewJobDialog
                 jobEditorMode={jobEditorMode}
                 setJobEditorMode={setJobEditorMode}
                 addJobFormRef={addJobFormRef}
+                jobCreationError={jobCreationError}
                 createJobFromJobsTab={createJobFromJobsTab}
                 saveCurrentEstimateTemplate={saveCurrentEstimateTemplate}
                 setMakerWorldMessage={setMakerWorldMessage}
@@ -2277,21 +2356,23 @@ function App() {
                 newJobForm={newJobForm}
                 setNewJobForm={setNewJobForm}
                 machineOptions={machineOptions}
+                customers={customers}
                 setMakerWorldUrl={setMakerWorldUrl}
                 setModelUrlMessage={setModelUrlMessage}
                 isLookingUpModelName={isLookingUpModelName}
                 lookupModelTitle={lookupModelTitle}
                 modelUrlMessage={modelUrlMessage}
                 makerWorldImportPreview={makerWorldImportPreview}
+                setMakerWorldImportPreview={setMakerWorldImportPreview}
                 addNewJobMaterialEntry={addNewJobMaterialEntry}
                 newJobMaterialEntries={newJobMaterialEntries}
                 materials={materials}
+                createMaterialForJob={createMaterialForJob}
                 updateNewJobMaterialEntry={updateNewJobMaterialEntry}
                 removeNewJobMaterialEntry={removeNewJobMaterialEntry}
                 jobStatusOptions={jobStatusOptions}
                 paymentStatusOptions={paymentStatusOptions}
               />
-            </div>
           </section>
         )}
 
@@ -2308,10 +2389,14 @@ function App() {
             setMachineForm={setMachineForm}
             machineProfiles={machineProfiles}
             jobs={jobs}
-            formatCurrency={formatCurrency}
             startEditingMachine={startEditingMachine}
             removeMachine={removeMachine}
             machineMessage={machineMessage}
+            equipmentDepreciationMarkupPercent={billingSettings.depreciationMarkupPercent}
+            updateEquipmentDepreciationMarkup={(value) => updateBilling("depreciationMarkupPercent", value)}
+            saveEquipmentSettings={saveBilling}
+            savingEquipmentSettings={savingBilling}
+            equipmentSettingsSaveMessage={billingSaveMessage}
           />
         )}
 
@@ -2349,7 +2434,6 @@ function App() {
             setSupplierPurchaseForm={setSupplierPurchaseForm}
             saveSupplierPurchase={saveSupplierPurchase}
             supplierPurchases={supplierPurchases}
-            formatCurrency={formatCurrency}
             supplierMessage={supplierMessage}
           />
         )}

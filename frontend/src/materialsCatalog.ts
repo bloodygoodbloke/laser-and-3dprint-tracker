@@ -19,6 +19,7 @@
 //   column rather than one column per category.
 // - Jobs keep a copy of usageUnitCost, so changing a material's price later never alters historical jobs or invoices.
 
+import { formatCurrency } from "./format";
 import type { Material } from "./types";
 
 export interface MaterialCategory {
@@ -112,6 +113,18 @@ export const resolveUnit = (unit: string | undefined | null): UnitOption => {
 /** Unit shown next to job quantities; weight aliases collapse to "g" so existing jobs read exactly as before. */
 export const getBaseUnit = (unit: string | undefined | null) => resolveUnit(unit).baseUnit;
 
+export const formatJobMaterialUsage = (materials: Array<{ usageQuantity: number; usageUnit?: string; material?: { unit?: string } }>) => {
+  const usageByUnit = new Map<string, number>();
+  materials.forEach((entry) => {
+    const unit = getBaseUnit(entry.usageUnit || entry.material?.unit);
+    usageByUnit.set(unit, (usageByUnit.get(unit) || 0) + Number(entry.usageQuantity || 0));
+  });
+  if (!usageByUnit.size) return "0";
+  return Array.from(usageByUnit.entries())
+    .map(([unit, quantity]) => `${String(Number(quantity.toFixed(2)))} ${unit}`)
+    .join(", ");
+};
+
 export const getUnitOptions = (materials: Material[]): UnitOption[] => {
   const options = [...UNIT_OPTIONS];
   materials.forEach((material) => {
@@ -156,5 +169,5 @@ export const formatStock = (material: Pick<Material, "stockLevel" | "unit">): st
 /** "£25.00 / kg" */
 export const formatCost = (material: Pick<Material, "costPerUnit" | "unit">): string => {
   const unit = resolveUnit(material.unit);
-  return `£${(Number(material.costPerUnit || 0) * unit.perEntryUnit).toFixed(2)} / ${unit.entryUnit}`;
-};
+  return `${formatCurrency(Number(material.costPerUnit || 0) * unit.perEntryUnit)} / ${unit.entryUnit}`;
+}

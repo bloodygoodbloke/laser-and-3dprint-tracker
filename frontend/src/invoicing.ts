@@ -1,8 +1,10 @@
 import type { BillingSettings, Customer, Job } from "./types";
+import { formatCurrency, formatDate, formatNumber } from "./format";
+import { formatJobMaterialUsage } from "./materialsCatalog";
 
 export interface RuntimeBreakdown {
   machineRunTimeMinutes: number;
-  materialWeightGrams: number;
+  materialUsage: string;
   depreciationCost: number;
   electricityCost: number;
   workshopCost: number;
@@ -19,6 +21,7 @@ export interface InvoiceChargeBreakdown {
   deliveryCharge: number;
   qaReworkCharge: number;
   minimumChargeApplied: number;
+  quoteRoundingAmount: number;
   productionCharge: number;
   customerCharge: number;
 }
@@ -27,12 +30,11 @@ export interface InvoicePrintContext {
   billingSettings: BillingSettings;
   businessDisplayName: string;
   selectedCustomerProfile: Customer | null;
-  formatCurrency: (value?: number | null) => string;
 }
 
 export const computeRuntimeBreakdown = (job: Job, billingSettings: BillingSettings): RuntimeBreakdown => {
   const machineRunTimeMinutes = Number(job.machineRunTimeMinutes ?? job.estTimeMinutes ?? 0);
-  const materialWeightGrams = (job.materials || []).reduce((sum, entry) => sum + Number(entry.usageQuantity || 0), 0);
+  const materialUsage = formatJobMaterialUsage(job.materials || []);
   const machineSettings = billingSettings.machineElectricitySettings || {};
   const normalizeMachineName = (value: string) => value.trim().toLowerCase();
   const normalizedMachineName = normalizeMachineName(String(job.machineType || ""));
@@ -47,7 +49,7 @@ export const computeRuntimeBreakdown = (job: Job, billingSettings: BillingSettin
 
   return {
     machineRunTimeMinutes,
-    materialWeightGrams,
+    materialUsage,
     depreciationCost,
     electricityCost,
     workshopCost: Number(job.cost?.overheadCost ?? 0),
@@ -92,8 +94,13 @@ export const computeInvoiceChargeBreakdown = (job: Job, billingSettings: Billing
   const qaReworkCharge = Math.max(0, Number(job.reworkCost || 0));
   const customerSubtotalBeforeMinimum = preGuardrailCustomerCharge + setupFeeAmount + rushFeeAmount + deliveryCharge + qaReworkCharge;
   const minimumChargeApplied = Math.max(0, Math.max(0, Number(billingSettings.minimumCharge || 0)) - customerSubtotalBeforeMinimum);
-  const productionCharge = electricityCharge + depreciationCharge + overheadCharge + setupFeeAmount + rushFeeAmount + deliveryCharge + qaReworkCharge + minimumChargeApplied;
-  const customerCharge = customerSubtotalBeforeMinimum + minimumChargeApplied;
+  const customerSubtotal = customerSubtotalBeforeMinimum + minimumChargeApplied;
+  const roundingIncrement = Math.max(0, Number(billingSettings.quoteRoundingIncrement || 0));
+  const quoteRoundingAmount = roundingIncrement > 0
+    ? Math.max(0, (Math.ceil((customerSubtotal - 1e-9) / roundingIncrement) * roundingIncrement) - customerSubtotal)
+    : 0;
+  const productionCharge = electricityCharge + depreciationCharge + overheadCharge + setupFeeAmount + rushFeeAmount + deliveryCharge + qaReworkCharge + minimumChargeApplied + quoteRoundingAmount;
+  const customerCharge = customerSubtotal + quoteRoundingAmount;
 
   return {
     materialCharge,
@@ -106,13 +113,14 @@ export const computeInvoiceChargeBreakdown = (job: Job, billingSettings: Billing
     deliveryCharge,
     qaReworkCharge,
     minimumChargeApplied,
+    quoteRoundingAmount,
     productionCharge,
     customerCharge,
   };
 };
 export const openInvoicePrintWindow = (job: Job, context: InvoicePrintContext) => {
-  const { billingSettings, businessDisplayName, selectedCustomerProfile, formatCurrency } = context;
-  const printWindow = window.open("", "_blank", "noopener,noreferrer,width=980,height=700");
+  const { billingSettings, businessDisplayName, selectedCustomerProfile } = context;
+  const printWindow = window.open("", "_blank", "width=980,height=700");
   if (!printWindow) {
     window.alert("Could not open print window. Please allow pop-ups and try again.");
     return;
@@ -177,7 +185,7 @@ export const openInvoicePrintWindow = (job: Job, context: InvoicePrintContext) =
     <div style="text-align:right;">
       ${billingSettings.businessLogoUrl ? `<img src="${safe(billingSettings.businessLogoUrl)}" alt="${safe(businessDisplayName || "Business logo")}" style="max-width:72px;max-height:72px;object-fit:contain;margin-bottom:8px;" />` : ""}
       <p><strong>#${safe(job.jobNumber || "TBC")}</strong></p>
-      <p class="muted">Issued ${safe(new Date().toLocaleDateString())}</p>
+      <p class="muted">Issued ${safe(formatDate(new Date()))}</p>
       <p class="muted">${safe(dueLabel)}</p>
     </div>
   </div>
@@ -206,8 +214,8 @@ export const openInvoicePrintWindow = (job: Job, context: InvoicePrintContext) =
 
   <div class="totals">
     <div class="row"><span class="muted">SubTotal</span><span class="muted">${safe(formatCurrency(subTotal))}</span></div>
-    <div class="row"><span class="muted">VAT (${safe(vatPercent.toFixed(0))}%)</span><span class="muted">${safe(formatCurrency(vatAmount))}</span></div>
-    <div class="row"><span class="muted">Suggested deposit (${safe(Number(billingSettings.depositPercent || 0).toFixed(0))}%)</span><span class="muted">${safe(formatCurrency(suggestedDepositAmount))}</span></div>
+    <div class="row"><span class="muted">VAT (${safe(formatNumber(vatPercent, 0))}%)</span><span class="muted">${safe(formatCurrency(vatAmount))}</span></div>
+    <div class="row"><span class="muted">Suggested deposit (${safe(formatNumber(Number(billingSettings.depositPercent || 0), 0))}%)</span><span class="muted">${safe(formatCurrency(suggestedDepositAmount))}</span></div>
     <div class="row"><span class="muted">Deposit paid</span><span class="muted">${safe(formatCurrency(depositPaidAmount))}</span></div>
     <div class="row"><span>Grand total</span><span>${safe(formatCurrency(grandTotal))}</span></div>
     <div class="row"><span>Balance due</span><span>${safe(formatCurrency(balanceDue))}</span></div>

@@ -8,6 +8,10 @@ import { normalizeStoredMinutes } from "../printTime.js";
 import { parseSupportedModelUrl, resolveSourceImageUrl } from "./model-metadata.js";
 
 const router = Router();
+const normalizeItemCount = (value: unknown) => {
+  const count = Number(value);
+  return Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
+};
 
 const toRecord = (value: unknown): Record<string, any> => {
   if (!value) return {};
@@ -65,7 +69,7 @@ router.get("/", async (_req, res) => {
 });
 
 router.post("/", async (req, res) => {
-  const { name, customer, machineType, estTimeMinutes, machineRunTimeMinutes, setupTimeMinutes, postProcessingMinutes, labourTimeMinutes, status, jobNumber, materials = [] } = req.body;
+  const { name, customer, machineType, estTimeMinutes, machineRunTimeMinutes, setupTimeMinutes, postProcessingMinutes, labourTimeMinutes, itemCount, status, jobNumber, materials = [] } = req.body;
   const { isRush, isSetupFee, isDelivery, setupFee, deliveryCharge, paymentStatus, depositPaidAmount, dueDate, queuePosition, qaChecklist, qaPassed, reworkCost, reworkNotes, failureReason, failureWasteGrams, failureCost, sourceUrl } = req.body;
 
   let normalizedEstTime: number;
@@ -81,7 +85,7 @@ router.post("/", async (req, res) => {
 
   const normalizedSetup = Number(setupTimeMinutes ?? 0);
   const normalizedPost = Number(postProcessingMinutes ?? 0);
-  const normalizedLabour = Number(labourTimeMinutes ?? (normalizedSetup + normalizedPost));
+  const normalizedLabour = Number(labourTimeMinutes ?? normalizedSetup) + normalizedPost;
 
   const buildBaseData = (generatedNumber: string) => ({
     jobNumber: generatedNumber,
@@ -94,6 +98,7 @@ router.post("/", async (req, res) => {
     setupTimeMinutes: normalizedSetup,
     postProcessingMinutes: normalizedPost,
     labourTimeMinutes: normalizedLabour,
+    itemCount: normalizeItemCount(itemCount),
     dueDate: dueDate ? new Date(String(dueDate)) : null,
     queuePosition: Number(queuePosition || 0),
     qaChecklist: JSON.stringify(Array.isArray(qaChecklist) ? qaChecklist : []),
@@ -115,7 +120,7 @@ router.post("/", async (req, res) => {
       create: materials.map((entry: any) => ({
         materialId: entry.materialId,
         usageQuantity: Number(entry.usageQuantity || 0),
-        usageUnit: entry.usageUnit || "g",
+        usageUnit: entry.usageUnit || entry.material?.unit || "g",
         usageUnitCost: Number(entry.usageUnitCost || 0),
       })),
     },
@@ -259,7 +264,7 @@ router.get("/:id", async (req, res) => {
 
 router.put("/:id", async (req, res) => {
   const { id } = req.params;
-  const { name, customer, machineType, estTimeMinutes, machineRunTimeMinutes, setupTimeMinutes, postProcessingMinutes, labourTimeMinutes, status, jobNumber, materials = [] } = req.body;
+  const { name, customer, machineType, estTimeMinutes, machineRunTimeMinutes, setupTimeMinutes, postProcessingMinutes, labourTimeMinutes, itemCount, status, jobNumber, materials = [] } = req.body;
   const { isRush, isSetupFee, isDelivery, setupFee, deliveryCharge, paymentStatus, depositPaidAmount, dueDate, queuePosition, qaChecklist, qaPassed, reworkCost, reworkNotes, failureReason, failureWasteGrams, failureCost, sourceUrl } = req.body;
 
   let normalizedEstTime: number;
@@ -281,7 +286,7 @@ router.put("/:id", async (req, res) => {
 
     const normalizedSetup = Number(setupTimeMinutes ?? 0);
     const normalizedPost = Number(postProcessingMinutes ?? 0);
-    const normalizedLabour = Number(labourTimeMinutes ?? (normalizedSetup + normalizedPost));
+    const normalizedLabour = Number(labourTimeMinutes ?? normalizedSetup) + normalizedPost;
 
     const baseData = {
       jobNumber: jobNumber || undefined,
@@ -294,6 +299,7 @@ router.put("/:id", async (req, res) => {
       setupTimeMinutes: normalizedSetup,
       postProcessingMinutes: normalizedPost,
       labourTimeMinutes: normalizedLabour,
+      itemCount: normalizeItemCount(itemCount ?? previousJob.itemCount),
       dueDate: dueDate ? new Date(String(dueDate)) : null,
       queuePosition: Number(queuePosition || 0),
       qaChecklist: JSON.stringify(Array.isArray(qaChecklist) ? qaChecklist : []),
@@ -315,7 +321,7 @@ router.put("/:id", async (req, res) => {
         create: materials.map((entry: any) => ({
           materialId: entry.materialId,
           usageQuantity: Number(entry.usageQuantity || 0),
-          usageUnit: entry.usageUnit || "g",
+          usageUnit: entry.usageUnit || entry.material?.unit || "g",
           usageUnitCost: Number(entry.usageUnitCost || 0),
         })),
       },
@@ -458,7 +464,7 @@ router.post('/:id/calculate-cost', async (req, res) => {
     const machineRunTimeMinutes = Number(payload.machineRunTimeMinutes ?? payload.printTimeMinutes ?? payload.laserMinutes ?? job.machineRunTimeMinutes ?? job.estTimeMinutes ?? 0);
     const setupTimeMinutes = Number(payload.setupTimeMinutes ?? job.setupTimeMinutes ?? 0);
     const postProcessingMinutes = Number(payload.postProcessingMinutes ?? job.postProcessingMinutes ?? 0);
-    const labourTimeMinutes = Number(payload.labourTimeMinutes ?? (setupTimeMinutes + postProcessingMinutes));
+    const labourTimeMinutes = Number(payload.labourTimeMinutes ?? setupTimeMinutes) + postProcessingMinutes;
     const isRushJob = Boolean(payload.isRush ?? job.isRush);
     const jobSetupFee = Math.max(0, Number(payload.setupFee ?? job.setupFee ?? 0));
     const jobDeliveryCharge = Math.max(0, Number(payload.deliveryCharge ?? job.deliveryCharge ?? 0));
@@ -532,7 +538,12 @@ router.post('/:id/calculate-cost', async (req, res) => {
     const customerSubtotalBeforeMinimum = preGuardrailCustomerCharge + setupFeeAmount + rushFeeAmount + deliveryFeeAmount + qaReworkCost;
     const minimumChargeTarget = Math.max(0, MINIMUM_CHARGE);
     const minimumChargeApplied = Math.max(0, minimumChargeTarget - customerSubtotalBeforeMinimum);
-    const customerCharge = customerSubtotalBeforeMinimum + minimumChargeApplied;
+    const subtotalWithMinimum = customerSubtotalBeforeMinimum + minimumChargeApplied;
+    const roundingIncrement = Math.max(0, Number(settings?.quoteRoundingIncrement || 0));
+    const quoteRoundingAmount = roundingIncrement > 0
+      ? Math.max(0, (Math.ceil((subtotalWithMinimum - 1e-9) / roundingIncrement) * roundingIncrement) - subtotalWithMinimum)
+      : 0;
+    const customerCharge = subtotalWithMinimum + quoteRoundingAmount;
 
     const existing = await prisma.jobCost.findUnique({ where: { jobId: id } });
 
@@ -554,6 +565,7 @@ router.post('/:id/calculate-cost', async (req, res) => {
       overheadCost,
       totalCost,
       customerCharge,
+      quoteRoundingAmount,
       materialCharge,
       electricityCharge,
       depreciationCharge,
@@ -568,7 +580,6 @@ router.post('/:id/calculate-cost', async (req, res) => {
       wasteFactorPercent: Math.max(0, WASTE_FACTOR_PERCENT),
       machineRunTimeMinutes,
       setupTimeMinutes,
-      postProcessingMinutes,
       labourTimeMinutes,
       isRush: isRushJob,
       isSetupFee: isSetupFeeJob,
