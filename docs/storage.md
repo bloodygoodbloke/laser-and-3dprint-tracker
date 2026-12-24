@@ -50,6 +50,13 @@ uploads, blob downloads, deletes, requested-but-missing files, and source-image 
 `GET /api/admin/storage/check` lists jobs whose `filePath` is not in storage. Restoring a backup runs the same
 check, clears dangling references and returns them as `missingFiles`.
 
+## Closed-alpha recovery limitation
+
+The in-app JSON backup does not include uploaded bytes. For a recoverable snapshot, the Owner/operator must stop
+writes and take a matched copy of the SQLite database and the configured local upload directory or Azure Blob
+container. A combined database-and-files restore is not yet automated or verified in this repository; rehearse it
+on isolated copies before relying on it. See `docs/closed-alpha.md`.
+
 ## Testing
 
 - Unit: `cd backend && npm run test:storage`

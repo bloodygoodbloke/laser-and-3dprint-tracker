@@ -2,11 +2,15 @@
 
 The backend requires a signed-in user for everything except `GET /api/health` and `GET /api/version`. This includes `/api/*`, `/uploads/*` and `/makerworld-test`.
 
+## Closed alpha boundary
+
+The current release is a private, single-workshop alpha. All active invited users share the same workshop data and files. It has no workspace creation/switching and does not provide isolation between separate workshops. See `docs/closed-alpha.md` before sharing access.
+
 ## How it works
 
 - Sign-in is handled by Microsoft Entra (a separate MakerFlow email and password account at launch; Google, Apple and others are tracked in #35). The browser sends the token as `Authorization: Bearer <token>`; the backend verifies the signature, issuer and audience, then maps the user to a workspace.
 - Access is by invitation or approval. A first-time sign-in with no matching invite gets `403` until one exists. Add a row to the `Invite` table (email, workspaceId, role) to let someone in; it is consumed on their first sign-in.
-- Emails in `SUPER_ADMIN_EMAILS` are super admins: on first sign-in they become `Owner` of the first workspace and get **Admin > User access**. This is set on the server only, so it cannot be changed from the app. Emails in `OWNER_EMAILS` also become `Owner` on first sign-in, without super admin rights.
+- Emails in `SUPER_ADMIN_EMAILS` are super admins: when their global user identity is first seen, they become `Owner` of the sole workspace and get **Admin > User access**. This is set on the server only, so it cannot be changed from the app. Emails in `OWNER_EMAILS` receive the same one-time bootstrap Owner membership, without super admin rights. After the identity exists, removing its membership is authoritative; the configuration does not recreate access.
 - The additive workspace migration backfills existing business records to the one existing workspace. The workspace ID is shown in **Billing**, but API, file and backup isolation is not yet enforced.
 - **Admin > User access** (super admin only) lists people waiting for approval, open invitations and current users. You can invite by email, approve a waiting user, cancel an invite and remove access.
 - The sign-in page shows only the MakerFlow logo; business name and logo are workspace settings and appear after sign-in. Signed-in users have a **Log out** button in the header.
@@ -15,10 +19,13 @@ The backend requires a signed-in user for everything except `GET /api/health` an
 
 ## Permissions
 
-- **Staff** can use the regular workshop APIs, including jobs, customers, materials, uploads, equipment and billing settings.
-- **Owner** can also use all admin backup exports, restores and storage checks, import materials from CSV, and seed materials. These checks are enforced by the API, including the legacy materials restore endpoint.
+- **Staff** can use shared workshop APIs, including jobs, customers, materials, uploads and equipment, and can read billing settings needed by the application.
+- **Owner** can change billing/business/equipment settings, read billing audit history, and use admin backup exports, restores, storage checks, CSV import and material seed. These checks are enforced by the API, including the legacy materials restore endpoint.
+- **Bambu ingestion and simulation writes are Owner-only.** The dashboard/status reads remain available to active workshop members while the integration is marked as coming soon.
 - **User access management** additionally requires the server-configured super-admin flag. A super admin with a Staff membership does not have Owner permissions.
+- Removing or demoting the final `Owner` is rejected by the backend, so the workshop cannot be left without an Owner through user-access management.
 - Keep at least one configured super admin with an Owner membership. If all super admins are Staff, an operator with database access must restore an Owner membership before access management can be used again.
+- The closed alpha requires exactly one workspace and at most one membership for a user. If the database contains multiple workspaces or ambiguous memberships, protected requests fail closed.
 - Membership roles other than `Owner` and `Staff` are rejected. New privileged routes must apply an explicit permission check; placing a route behind authentication alone is not sufficient.
 - Workshop data is not yet isolated by workspace. Until #36 is implemented, backups and other workshop APIs operate on the shared data.
 

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
+import { requireOwner } from "../authMiddleware.js";
 
 const router = Router();
 const DASHBOARD_CACHE_TTL_MS = 10000;
@@ -46,7 +47,7 @@ const resolveJobByPayload = async (payload: Record<string, unknown>) => {
   return null;
 };
 
-const upsertDevice = async (payload: Record<string, unknown>) => {
+const upsertDevice = async (payload: Record<string, unknown>, workspaceId: string) => {
   const serial = String(payload.serial || "").trim();
   if (!serial) return null;
   const name = String(payload.name || serial).trim() || serial;
@@ -55,6 +56,7 @@ const upsertDevice = async (payload: Record<string, unknown>) => {
   return prisma.bambuDevice.upsert({
     where: { serial },
     create: {
+      workspaceId,
       serial,
       name,
       ipAddress,
@@ -70,7 +72,7 @@ const upsertDevice = async (payload: Record<string, unknown>) => {
   });
 };
 
-const updateMaintenancePredictions = async (deviceId: string) => {
+const updateMaintenancePredictions = async (deviceId: string, workspaceId: string) => {
   const [usage, recentErrors] = await Promise.all([
     prisma.bambuUsageLog.aggregate({
       where: { deviceId },
@@ -98,6 +100,7 @@ const updateMaintenancePredictions = async (deviceId: string) => {
         },
       },
       create: {
+        workspaceId,
         deviceId,
         component: interval.component,
         currentHours,
@@ -362,9 +365,10 @@ router.get("/status", async (_req, res) => {
   res.json(statuses);
 });
 
-router.post("/ingest/status", async (req, res) => {
+router.post("/ingest/status", requireOwner, async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const payload = (req.body || {}) as Record<string, unknown>;
-  const device = await upsertDevice(payload);
+  const device = await upsertDevice(payload, workspaceId);
 
   if (!device) {
     return res.status(400).json({ error: "serial is required" });
@@ -375,6 +379,7 @@ router.post("/ingest/status", async (req, res) => {
 
   await prisma.bambuMachineStatus.create({
     data: {
+      workspaceId,
       deviceId: device.id,
       jobId: job?.id,
       nozzleTempC: Number(payload.nozzleTempC || 0),
@@ -400,6 +405,7 @@ router.post("/ingest/status", async (req, res) => {
         },
       },
       create: {
+        workspaceId,
         deviceId: device.id,
         slotName,
         materialName: String(rawSlot.materialName || ""),
@@ -419,6 +425,7 @@ router.post("/ingest/status", async (req, res) => {
   if (errorCode || errorMessage) {
     await prisma.bambuFailureLog.create({
       data: {
+        workspaceId,
         deviceId: device.id,
         jobId: job?.id,
         errorCode,
@@ -428,15 +435,16 @@ router.post("/ingest/status", async (req, res) => {
     });
   }
 
-  await updateMaintenancePredictions(device.id);
+  await updateMaintenancePredictions(device.id, workspaceId);
   invalidateDashboardCache();
 
   res.status(201).json({ ingested: true, deviceId: device.id, jobId: job?.id || null });
 });
 
-router.post("/ingest/event", async (req, res) => {
+router.post("/ingest/event", requireOwner, async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const payload = (req.body || {}) as Record<string, unknown>;
-  const device = await upsertDevice(payload);
+  const device = await upsertDevice(payload, workspaceId);
 
   if (!device) {
     return res.status(400).json({ error: "serial is required" });
@@ -449,6 +457,7 @@ router.post("/ingest/event", async (req, res) => {
 
   await prisma.bambuEvent.create({
     data: {
+      workspaceId,
       deviceId: device.id,
       jobId: job?.id,
       eventType,
@@ -462,6 +471,7 @@ router.post("/ingest/event", async (req, res) => {
   if (runtimeMinutes > 0 || materialGrams > 0) {
     await prisma.bambuUsageLog.create({
       data: {
+        workspaceId,
         deviceId: device.id,
         jobId: job?.id,
         runtimeMinutes: Math.max(0, runtimeMinutes),
@@ -487,6 +497,7 @@ router.post("/ingest/event", async (req, res) => {
   if (String(eventType).toUpperCase() === "PRINT_FAILED") {
     await prisma.bambuFailureLog.create({
       data: {
+        workspaceId,
         deviceId: device.id,
         jobId: job?.id,
         errorCode: String(payload.errorCode || "PRINT_FAILED"),
@@ -508,13 +519,14 @@ router.post("/ingest/event", async (req, res) => {
   }
 
   await applySpoolAdjustments(device.id, payload.spoolAdjustments);
-  await updateMaintenancePredictions(device.id);
+  await updateMaintenancePredictions(device.id, workspaceId);
   invalidateDashboardCache();
 
   res.status(201).json({ ingested: true, deviceId: device.id, jobId: job?.id || null, eventType });
 });
 
-router.post("/simulate/tick", async (req, res) => {
+router.post("/simulate/tick", requireOwner, async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
   const payload = (req.body || {}) as Record<string, unknown>;
   const serial = String(payload.serial || "BAMBU-SIM-001");
   const progressPct = Number(payload.progressPct || Math.floor(Math.random() * 100));
@@ -526,7 +538,7 @@ router.post("/simulate/tick", async (req, res) => {
     serial,
     name: String(payload.name || "BambuLab P1S (Sim)"),
     ipAddress: String(payload.ipAddress || "192.168.0.50"),
-  });
+  }, workspaceId);
 
   if (!device) {
     return res.status(400).json({ error: "Could not create simulated device" });
@@ -539,6 +551,7 @@ router.post("/simulate/tick", async (req, res) => {
 
   await prisma.bambuMachineStatus.create({
     data: {
+      workspaceId,
       deviceId: device.id,
       nozzleTempC,
       bedTempC,
@@ -552,6 +565,7 @@ router.post("/simulate/tick", async (req, res) => {
     await prisma.bambuSpoolInventory.upsert({
       where: { deviceId_slotName: { deviceId: device.id, slotName: slot.slotName } },
       create: {
+        workspaceId,
         deviceId: device.id,
         slotName: slot.slotName,
         materialName: slot.materialName,
@@ -566,7 +580,7 @@ router.post("/simulate/tick", async (req, res) => {
     });
   }
 
-  await updateMaintenancePredictions(device.id);
+  await updateMaintenancePredictions(device.id, workspaceId);
   invalidateDashboardCache();
   res.status(201).json({ simulated: true, deviceId: device.id, progressPct });
 });

@@ -11,10 +11,13 @@ const emailList = (value: string | undefined) => (value ?? "").split(",").map((e
 export const isSuperAdminEmail = (email: string, env: NodeJS.ProcessEnv = process.env) =>
   !!email && emailList(env.SUPER_ADMIN_EMAILS).includes(email);
 
-// Existing data belongs to the first (oldest) workspace; its id is randomly generated.
-export const getDefaultWorkspace = async () =>
-  (await prisma.workspace.findFirst({ orderBy: { createdAt: "asc" } })) ??
-  (await prisma.workspace.create({ data: { name: "My Workshop" } }));
+// Closed alpha intentionally has exactly one workshop. Never select an arbitrary
+// workspace if the database is later put into a multi-workshop state.
+export const getDefaultWorkspace = async () => {
+  const workspaces = await prisma.workspace.findMany({ orderBy: { createdAt: "asc" }, take: 2 });
+  if (workspaces.length > 1) throw new Error("Closed alpha requires exactly one workspace.");
+  return workspaces[0] ?? prisma.workspace.create({ data: { name: "My Workshop" } });
+};
 
 // Verifies Microsoft Entra External ID access/ID tokens against the tenant's published signing keys.
 export const createEntraVerifier = (env: NodeJS.ProcessEnv = process.env): TokenVerifier | null => {
@@ -35,6 +38,7 @@ export const createEntraVerifier = (env: NodeJS.ProcessEnv = process.env): Token
 export const resolveMemberFromDatabase: MemberResolver = async (claims) => {
   if (!claims.subject) return null;
 
+  const existingUser = await prisma.user.findUnique({ where: { subject: claims.subject } });
   const user = await prisma.user.upsert({
     where: { subject: claims.subject },
     update: { email: claims.email, name: claims.name },
@@ -44,8 +48,18 @@ export const resolveMemberFromDatabase: MemberResolver = async (claims) => {
   const isSuperAdmin = isSuperAdminEmail(claims.email);
   const toContext = (workspaceId: string, role: string): AuthContext => ({ userId: user.id, workspaceId, role, email: claims.email, isSuperAdmin });
 
-  const existing = await prisma.membership.findFirst({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
-  if (existing) return toContext(existing.workspaceId, existing.role);
+  const workspaces = await prisma.workspace.findMany({ take: 2, select: { id: true } });
+  if (workspaces.length > 1) return null;
+
+  const memberships = await prisma.membership.findMany({
+    where: { userId: user.id },
+    take: 2,
+  });
+  if (memberships.length > 1) return null;
+  if (memberships.length === 1) {
+    if (workspaces.length !== 1 || memberships[0].workspaceId !== workspaces[0].id) return null;
+    return toContext(memberships[0].workspaceId, memberships[0].role);
+  }
   if (!claims.email) return null;
 
   const invite = await prisma.invite.findUnique({ where: { email: claims.email } });
@@ -57,7 +71,9 @@ export const resolveMemberFromDatabase: MemberResolver = async (claims) => {
     return toContext(invite.workspaceId, invite.role);
   }
 
-  if (isSuperAdmin || emailList(process.env.OWNER_EMAILS).includes(claims.email)) {
+  // Configured owners are bootstrap identities, not permanent access grants.
+  // Once the user row exists, removing its membership is authoritative.
+  if (!existingUser && (isSuperAdmin || emailList(process.env.OWNER_EMAILS).includes(claims.email))) {
     const workspace = await getDefaultWorkspace();
     await prisma.membership.create({ data: { userId: user.id, workspaceId: workspace.id, role: "Owner" } });
     return toContext(workspace.id, "Owner");

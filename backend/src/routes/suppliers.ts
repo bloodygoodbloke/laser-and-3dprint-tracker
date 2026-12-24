@@ -13,6 +13,7 @@ router.post("/", async (req, res) => {
 
   const supplier = await prisma.supplier.create({
     data: {
+      workspaceId: req.auth!.workspaceId,
       name: String(name || "").trim(),
       websiteUrl: String(websiteUrl || "").trim(),
       contactEmail: String(contactEmail || "").trim(),
@@ -78,6 +79,7 @@ router.post("/:id/purchases", async (req, res) => {
   try {
     const purchase = await prisma.materialPurchase.create({
       data: {
+        workspaceId: req.auth!.workspaceId,
         supplierId: id,
         materialName: String(materialName || "").trim(),
         quantityKg: Number(quantityKg || 0),

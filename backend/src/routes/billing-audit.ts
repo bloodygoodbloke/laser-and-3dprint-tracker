@@ -1,7 +1,9 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
+import { requireOwner } from "../authMiddleware.js";
 
 const router = Router();
+router.use(requireOwner);
 
 router.get("/", async (req, res) => {
   const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));

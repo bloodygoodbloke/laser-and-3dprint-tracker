@@ -1,5 +1,6 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
+import { requireOwner } from "../authMiddleware.js";
 
 const router = Router();
 
@@ -63,11 +64,11 @@ router.get("/", async (_req, res) => {
   }
 });
 
-router.post("/", async (req, res) => {
+router.post("/", requireOwner, async (req, res) => {
   try {
     const payload = req.body || {};
     const existing = await prisma.billingSetting.findMany();
-    const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...safePayload } = payload;
+    const { id: _id, workspaceId: _workspaceId, createdAt: _createdAt, updatedAt: _updatedAt, ...safePayload } = payload;
 
     const normalizedPayload = {
       ...safePayload,
@@ -89,6 +90,7 @@ router.post("/", async (req, res) => {
       if (changes.length) {
         await prisma.billingAuditLog.create({
           data: {
+            workspaceId: req.auth!.workspaceId,
             entityType: "billing-settings",
             entityId: updated.id,
             action: "update",
@@ -109,9 +111,10 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const created = await prisma.billingSetting.create({ data: normalizedPayload });
+    const created = await prisma.billingSetting.create({ data: { ...normalizedPayload, workspaceId: req.auth!.workspaceId } });
     await prisma.billingAuditLog.create({
       data: {
+        workspaceId: req.auth!.workspaceId,
         entityType: "billing-settings",
         entityId: created.id,
         action: "create",

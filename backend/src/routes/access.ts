@@ -51,6 +51,7 @@ router.get("/access", async (req, res) => {
 });
 
 const readRole = (value: unknown) => (typeof value === "string" && ROLES.has(value) ? value : "Staff");
+const LAST_OWNER_ERROR = "A workshop must retain at least one Owner.";
 
 router.post("/access/invites", async (req, res) => {
   const email = String(req.body?.email ?? "").trim().toLowerCase();
@@ -79,11 +80,29 @@ router.post("/access/users/:id/approve", async (req, res) => {
   if (!user) return res.status(404).json({ error: "User not found." });
 
   const workspaceId = req.auth!.workspaceId;
-  const membership = await prisma.membership.upsert({
-    where: { userId_workspaceId: { userId: user.id, workspaceId } },
-    update: { role: readRole(req.body?.role) },
-    create: { userId: user.id, workspaceId, role: readRole(req.body?.role) },
-  });
+  const role = readRole(req.body?.role);
+  let membership;
+  try {
+    membership = await prisma.$transaction(async (tx) => {
+      const current = await tx.membership.findUnique({
+        where: { userId_workspaceId: { userId: user.id, workspaceId } },
+      });
+      if (current?.role === "Owner" && role !== "Owner") {
+        const ownerCount = await tx.membership.count({ where: { workspaceId, role: "Owner" } });
+        if (ownerCount <= 1) throw new Error(LAST_OWNER_ERROR);
+      }
+      return tx.membership.upsert({
+        where: { userId_workspaceId: { userId: user.id, workspaceId } },
+        update: { role },
+        create: { userId: user.id, workspaceId, role },
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === LAST_OWNER_ERROR) {
+      return res.status(409).json({ error: LAST_OWNER_ERROR });
+    }
+    throw error;
+  }
   if (user.email) await prisma.invite.deleteMany({ where: { email: user.email } });
   return res.json(membership);
 });
@@ -94,7 +113,25 @@ router.delete("/access/users/:id/membership", async (req, res) => {
   if (user.id === req.auth!.userId || isSuperAdminEmail(user.email)) {
     return res.status(400).json({ error: "The super admin's access cannot be removed." });
   }
-  await prisma.membership.deleteMany({ where: { userId: user.id, workspaceId: req.auth!.workspaceId } });
+  try {
+    await prisma.$transaction(async (tx) => {
+      const membership = await tx.membership.findUnique({
+        where: { userId_workspaceId: { userId: user.id, workspaceId: req.auth!.workspaceId } },
+      });
+      if (membership?.role === "Owner") {
+        const ownerCount = await tx.membership.count({
+          where: { workspaceId: req.auth!.workspaceId, role: "Owner" },
+        });
+        if (ownerCount <= 1) throw new Error(LAST_OWNER_ERROR);
+      }
+      await tx.membership.deleteMany({ where: { userId: user.id, workspaceId: req.auth!.workspaceId } });
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === LAST_OWNER_ERROR) {
+      return res.status(409).json({ error: LAST_OWNER_ERROR });
+    }
+    throw error;
+  }
   return res.status(204).end();
 });
 

@@ -12,6 +12,7 @@ router.post("/", async (req, res) => {
   const payload = req.body || {};
   const customer = await prisma.customer.create({
     data: {
+      workspaceId: req.auth!.workspaceId,
       name: String(payload.name || "").trim(),
       address: String(payload.address || "").trim(),
       email: String(payload.email || "").trim(),

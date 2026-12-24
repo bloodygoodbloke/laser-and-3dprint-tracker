@@ -207,6 +207,13 @@ export default function HelpPage({ versionInfo, versionError }: HelpPageProps) {
         <p className="mt-2 text-base text-slate-300">Everything you need to estimate, track and invoice workshop jobs.</p>
       </header>
 
+      <div className="rounded-2xl border border-amber-700/50 bg-amber-950/20 p-4 sm:p-5">
+        <h3 className="text-lg font-semibold text-amber-200">Private alpha: one shared workshop</h3>
+        <p className="mt-2 text-sm text-amber-100/90">
+          This alpha is for a small invited group. Every active participant shares the same jobs, customers, materials, settings and uploaded files. It does not provide separate private workshops or tenant isolation.
+        </p>
+      </div>
+
       <div className="rounded-2xl border border-cyan-700/40 bg-cyan-500/10 p-4 sm:p-5">
         <h3 className="text-lg font-semibold text-white">Quick Start</h3>
         <ol className="mt-3 grid gap-3 text-sm text-slate-300 md:grid-cols-2 xl:grid-cols-5">
