@@ -50,4 +50,3 @@ Legacy data migration and `--post-backfill` verification must be run on a copy w
 - Take a paired database and file/object snapshot and rehearse restoration into isolated storage.
 - Confirm Help text still explains that all active participants share one workshop.
 - Do not share the alpha with anyone requiring separate workspace privacy.
-
