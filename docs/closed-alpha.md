@@ -34,7 +34,7 @@ MakerFlow's JSON backup contains database records and file references, but it do
 1. a consistent SQLite database snapshot taken with application writes stopped; and
 2. a copy/inventory of the configured upload directory or Blob container at the same point in time.
 
-The in-app JSON export is useful for workshop data portability, not as a complete database-and-files disaster backup. A combined production restore has not yet been automated or verified by the repository. Do not promise point-in-time recovery until an operator has rehearsed the paired restore on an isolated copy.
+The in-app JSON export is useful for workshop data portability, not as a complete database-and-files disaster backup. A combined production restore has not yet been automated or verified by the repository. Do not promise point-in-time recovery until an operator has rehearsed the paired restore on an isolated copy. See the [backup and recovery runbook](storage.md#backup-and-recovery-runbook) for storage, verification and rollback procedures.
 
 Legacy data migration and `--post-backfill` verification must be run on a copy with writers stopped. See `docs/authentication.md`.
 
