@@ -3,6 +3,7 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+- Fixed report machine, customer and material breakdowns to use the same filtered jobs as headline revenue/margin, and suppressed equipment replacement forecasts beyond a 50-year horizon instead of displaying implausible dates.
 - Hardened the private closed alpha for one shared workshop: active membership is required on every request, configured owners bootstrap access only once, removed users cannot regain access through configuration, Owner-only checks protect billing settings/audit, Bambu writes and destructive admin operations, the final Owner cannot be removed or demoted, new records retain workspace ownership, and Help/recovery documentation now states the shared-data and backup-file limitations.
 - Fixed #43: the sign-in page now shows only the MakerFlow logo. The business name/logo are no longer shown before sign-in and the public `GET /api/branding` endpoint was removed.
 - Billing and equipment settings that exist only in the browser backup are now saved to the database when the server has none, instead of only being displayed from the local copy.

@@ -2,6 +2,8 @@ import type { Job } from "./types";
 
 const COMPLETED_STATUSES = new Set(["Completed", "Invoiced"]);
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MAX_PROJECTION_YEARS = 50;
+const MAX_PROJECTION_MS = MAX_PROJECTION_YEARS * 365 * MS_PER_DAY;
 
 export interface MachineLifecycle {
   usedHours: number;
@@ -38,10 +40,15 @@ export const calculateMachineLifecycle = (
   if (remainingHours === 0) return { usedHours, remainingHours, hoursPerDay, replacementDate: now };
   if (hoursPerDay <= 0) return { usedHours, remainingHours, hoursPerDay, replacementDate: null };
 
+  const remainingMs = (remainingHours / hoursPerDay) * MS_PER_DAY;
+  if (!Number.isFinite(remainingMs) || remainingMs > MAX_PROJECTION_MS) {
+    return { usedHours, remainingHours, hoursPerDay, replacementDate: null };
+  }
+
   return {
     usedHours,
     remainingHours,
     hoursPerDay,
-    replacementDate: new Date(now.getTime() + (remainingHours / hoursPerDay) * MS_PER_DAY),
+    replacementDate: new Date(now.getTime() + remainingMs),
   };
 };
