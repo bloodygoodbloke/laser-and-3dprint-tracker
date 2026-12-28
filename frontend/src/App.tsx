@@ -272,7 +272,7 @@ function App() {
   const [backupMessage, setBackupMessage] = useState("");
   const [selectedBackupSections, setSelectedBackupSections] = useState(["workshop", "customers", "suppliers", "billing"]);
   const [billingSaveMessage, setBillingSaveMessage] = useState("");
-  const [customerForm, setCustomerForm] = useState({ name: "", address: "", email: "", phone: "", notes: "" });
+  const [customerForm, setCustomerForm] = useState({ name: "", companyName: "", address: "", email: "", phone: "", notes: "" });
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [customerHistory, setCustomerHistory] = useState<Job[]>([]);
@@ -285,6 +285,7 @@ function App() {
   const [supplierPurchaseForm, setSupplierPurchaseForm] = useState({ materialName: "", quantityKg: "", totalCost: "", purchasedAt: "", notes: "" });
   const [supplierMessage, setSupplierMessage] = useState("");
   const [showCustomerCaptureModal, setShowCustomerCaptureModal] = useState(false);
+  const [customerCaptureJobId, setCustomerCaptureJobId] = useState<string | null>(null);
   const [customerCaptureForm, setCustomerCaptureForm] = useState({ name: "", address: "", email: "", phone: "", notes: "" });
   const [jobSearchTerm, setJobSearchTerm] = useState("");
   const [jobStatusFilter, setJobStatusFilter] = useState<(typeof jobWorkflowStatusOptions)[number]>("All");
@@ -856,6 +857,7 @@ function App() {
       setDashboardJobMessage(`Job ${created.jobNumber || created.name} created.`);
 
       if (rawCustomerName && !existingCustomer) {
+        setCustomerCaptureJobId(created.id);
         setCustomerCaptureForm({ name: rawCustomerName, address: "", email: "", phone: "", notes: "" });
         setShowCustomerCaptureModal(true);
       }
@@ -1070,6 +1072,7 @@ function App() {
     }
 
     if (rawCustomerName && !existingCustomer) {
+      setCustomerCaptureJobId(created.id);
       setCustomerCaptureForm({ name: rawCustomerName, address: "", email: "", phone: "", notes: "" });
       setShowCustomerCaptureModal(true);
     }
@@ -1840,7 +1843,7 @@ function App() {
   const businessDisplayName = billingSettings.businessName?.trim() || "";
 
   const resetCustomerForm = () => {
-    setCustomerForm({ name: "", address: "", email: "", phone: "", notes: "" });
+    setCustomerForm({ name: "", companyName: "", address: "", email: "", phone: "", notes: "" });
     setEditingCustomerId(null);
   };
 
@@ -1848,26 +1851,34 @@ function App() {
     e.preventDefault();
     if (!customerForm.name.trim()) return;
 
-    if (editingCustomerId) {
-      await api.updateCustomer(editingCustomerId, customerForm);
-      setCustomerMessage("Customer updated.");
-    } else {
-      await api.createCustomer(customerForm);
-      setCustomerMessage("Customer created.");
+    try {
+      if (editingCustomerId) {
+        await api.updateCustomer(editingCustomerId, customerForm);
+        setCustomerMessage("Customer updated.");
+      } else {
+        await api.createCustomer(customerForm);
+        setCustomerMessage("Customer created.");
+      }
+      resetCustomerForm();
+      await loadData();
+    } catch (error) {
+      setCustomerMessage(handleError(error, "Could not save customer.", "Save customer"));
     }
-
-    resetCustomerForm();
-    await loadData();
   };
 
   const saveCapturedCustomer = async (e: FormEvent) => {
     e.preventDefault();
     if (!customerCaptureForm.name.trim()) return;
-    await api.createCustomer(customerCaptureForm);
-    setCustomerMessage("Customer created from job add flow.");
-    setShowCustomerCaptureModal(false);
-    setCustomerCaptureForm({ name: "", address: "", email: "", phone: "", notes: "" });
-    await loadData();
+    try {
+      await api.createCustomer({ ...customerCaptureForm, jobId: customerCaptureJobId || undefined });
+      setCustomerMessage("Customer created from job add flow.");
+      setShowCustomerCaptureModal(false);
+      setCustomerCaptureJobId(null);
+      setCustomerCaptureForm({ name: "", address: "", email: "", phone: "", notes: "" });
+      await loadData();
+    } catch (error) {
+      setCustomerMessage(handleError(error, "Could not save customer.", "Save captured customer"));
+    }
   };
 
   const printInvoice = (job: Job) => openInvoicePrintWindow(job, { billingSettings, businessDisplayName, selectedCustomerProfile });
@@ -1877,6 +1888,7 @@ function App() {
     setEditingCustomerId(customer.id);
     setCustomerForm({
       name: customer.name || "",
+      companyName: customer.companyName || "",
       address: customer.address || "",
       email: customer.email || "",
       phone: customer.phone || "",
@@ -1885,19 +1897,25 @@ function App() {
   };
 
   const removeCustomer = async (customerId: string) => {
-    await api.deleteCustomer(customerId);
-    if (selectedCustomerId === customerId) {
-      setSelectedCustomerId(null);
-      setCustomerHistory([]);
+    if (!window.confirm("Archive this customer? Their order history will be retained.")) return;
+    try {
+      await api.deleteCustomer(customerId);
+      if (editingCustomerId === customerId) resetCustomerForm();
+      setCustomerMessage("Customer archived.");
+      await loadData();
+    } catch (error) {
+      setCustomerMessage(handleError(error, "Could not archive customer.", "Archive customer"));
     }
-    setCustomerMessage("Customer removed.");
-    await loadData();
   };
 
   const loadCustomerOrders = async (customerId: string) => {
-    setSelectedCustomerId(customerId);
-    const payload = await api.getCustomerOrders(customerId);
-    setCustomerHistory(payload.jobs || []);
+    try {
+      const payload = await api.getCustomerOrders(customerId);
+      setSelectedCustomerId(customerId);
+      setCustomerHistory(payload.jobs || []);
+    } catch (error) {
+      setCustomerMessage(handleError(error, "Could not load customer history.", "Load customer history"));
+    }
   };
 
   const resetSupplierForm = () => {
@@ -2293,7 +2311,7 @@ function App() {
                               selectedJobForm={selectedJobForm}
                               setSelectedJobForm={setSelectedJobForm}
                               selectedCustomerProfile={selectedCustomerProfile}
-                              customers={customers}
+                              customers={customers.filter((customer) => !customer.archivedAt)}
                               billingSettings={billingSettings}
                               businessDisplayName={businessDisplayName}
                               machineOptions={machineOptions}
@@ -2365,7 +2383,7 @@ function App() {
                 newJobForm={newJobForm}
                 setNewJobForm={setNewJobForm}
                 machineOptions={machineOptions}
-                customers={customers}
+                customers={customers.filter((customer) => !customer.archivedAt)}
                 setMakerWorldUrl={setMakerWorldUrl}
                 setModelUrlMessage={setModelUrlMessage}
                 isLookingUpModelName={isLookingUpModelName}
@@ -2560,11 +2578,13 @@ function App() {
                   <input value={customerCaptureForm.notes} onChange={(e) => setCustomerCaptureForm((current) => ({ ...current, notes: e.target.value }))} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2" />
                 </label>
               </div>
+              {customerMessage ? <p role="status" className="mt-3 text-sm text-cyan-300">{customerMessage}</p> : null}
               <div className="mt-4 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setShowCustomerCaptureModal(false);
+                    setCustomerCaptureJobId(null);
                     setCustomerCaptureForm({ name: "", address: "", email: "", phone: "", notes: "" });
                   }}
                   className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300"

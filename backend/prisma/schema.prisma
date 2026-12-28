@@ -57,6 +57,8 @@ model BillingSetting {
 model Customer {
   id          String     @id @default(cuid())
   name        String
+  companyName String     @default("")
+  archivedAt  DateTime?
   address     String     @default("")
   email       String     @default("")
   phone       String     @default("")
@@ -74,6 +76,7 @@ model Job {
   jobNumber             String               @unique @default("")
   name                  String
   customer              String?
+  customerId            String?
   sourceUrl             String               @default("")
   sourceImageUrl        String               @default("")
   sourceImageCheckedAt  DateTime?
@@ -115,6 +118,7 @@ model Job {
   bambuFailureLogs      BambuFailureLog[]
 
   @@index([workspaceId])
+  @@index([customerId])
 }
 
 model Material {

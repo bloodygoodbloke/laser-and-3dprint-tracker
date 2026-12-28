@@ -3,73 +3,79 @@ import prisma from "../prisma.js";
 
 const router = Router();
 
-router.get("/", async (_req, res) => {
-  const customers = await prisma.customer.findMany({ orderBy: { name: "asc" } });
+const fields = (payload: Record<string, unknown>) => ({
+  name: String(payload.name || "").trim(),
+  companyName: String(payload.companyName || "").trim(),
+  address: String(payload.address || "").trim(),
+  email: String(payload.email || "").trim(),
+  phone: String(payload.phone || "").trim(),
+  notes: String(payload.notes || "").trim(),
+});
+
+router.get("/", async (req, res) => {
+  const customers = await prisma.customer.findMany({
+    where: { workspaceId: req.auth!.workspaceId },
+    orderBy: { name: "asc" },
+  });
   res.json(customers);
 });
 
 router.post("/", async (req, res) => {
-  const payload = req.body || {};
-  const customer = await prisma.customer.create({
-    data: {
-      workspaceId: req.auth!.workspaceId,
-      name: String(payload.name || "").trim(),
-      address: String(payload.address || "").trim(),
-      email: String(payload.email || "").trim(),
-      phone: String(payload.phone || "").trim(),
-      notes: String(payload.notes || "").trim(),
-    },
+  const data = fields(req.body || {});
+  if (!data.name) return res.status(400).json({ error: "Customer name is required" });
+  const workspaceId = req.auth!.workspaceId;
+  const existing = await prisma.customer.findMany({ where: { workspaceId }, select: { name: true } });
+  if (existing.some((customer) => customer.name.trim().toLowerCase() === data.name.toLowerCase())) {
+    return res.status(409).json({ error: "A customer with this name already exists" });
+  }
+  const customer = await prisma.$transaction(async (tx) => {
+    const created = await tx.customer.create({ data: { ...data, workspaceId } });
+    if (typeof req.body?.jobId === "string") {
+      await tx.job.updateMany({
+        where: { id: req.body.jobId, workspaceId, customerId: null },
+        data: { customerId: created.id, customer: created.name },
+      });
+    }
+    return created;
   });
   res.status(201).json(customer);
 });
 
 router.put("/:id", async (req, res) => {
-  const { id } = req.params;
-  const payload = req.body || {};
-
-  try {
-    const customer = await prisma.customer.update({
-      where: { id },
-      data: {
-        name: String(payload.name || "").trim(),
-        address: String(payload.address || "").trim(),
-        email: String(payload.email || "").trim(),
-        phone: String(payload.phone || "").trim(),
-        notes: String(payload.notes || "").trim(),
-      },
-    });
-    res.json(customer);
-  } catch (_error) {
-    res.status(404).json({ error: "Customer not found" });
+  const workspaceId = req.auth!.workspaceId;
+  const existing = await prisma.customer.findFirst({ where: { id: req.params.id, workspaceId } });
+  if (!existing) return res.status(404).json({ error: "Customer not found" });
+  const data = fields(req.body || {});
+  if (!data.name) return res.status(400).json({ error: "Customer name is required" });
+  const others = await prisma.customer.findMany({ where: { workspaceId, id: { not: existing.id } }, select: { name: true } });
+  if (data.name.toLowerCase() !== existing.name.trim().toLowerCase() && others.some((customer) => customer.name.trim().toLowerCase() === data.name.toLowerCase())) {
+    return res.status(409).json({ error: "A customer with this name already exists" });
   }
+  const [customer] = await prisma.$transaction([
+    prisma.customer.update({ where: { id: existing.id, workspaceId }, data }),
+    prisma.job.updateMany({ where: { workspaceId, customerId: existing.id }, data: { customer: data.name } }),
+  ]);
+  res.json(customer);
 });
 
 router.delete("/:id", async (req, res) => {
-  const { id } = req.params;
-
-  try {
-    await prisma.customer.delete({ where: { id } });
-    res.status(204).send();
-  } catch (_error) {
-    res.status(404).json({ error: "Customer not found" });
-  }
+  const result = await prisma.customer.updateMany({
+    where: { id: req.params.id, workspaceId: req.auth!.workspaceId, archivedAt: null },
+    data: { archivedAt: new Date() },
+  });
+  if (!result.count) return res.status(404).json({ error: "Customer not found" });
+  res.status(204).send();
 });
 
 router.get("/:id/orders", async (req, res) => {
-  const { id } = req.params;
-  const customer = await prisma.customer.findUnique({ where: { id } });
-
-  if (!customer) {
-    return res.status(404).json({ error: "Customer not found" });
-  }
-
+  const workspaceId = req.auth!.workspaceId;
+  const customer = await prisma.customer.findFirst({ where: { id: req.params.id, workspaceId } });
+  if (!customer) return res.status(404).json({ error: "Customer not found" });
   const jobs = await prisma.job.findMany({
-    where: { customer: customer.name },
+    where: { workspaceId, customerId: customer.id },
     orderBy: { createdAt: "desc" },
-    take: 25,
     include: { cost: true, materials: true },
   });
-
   res.json({ customer, jobs });
 });
 

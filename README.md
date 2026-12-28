@@ -32,7 +32,8 @@ Built by a maker for people already selling made-to-order products: 3D printing 
 - Upload SVG, STL or image (PNG/JPG/WebP/GIF) job files up to 10 MB from expanded job cards and preview them inline in job detail; uploads are validated by the server, SVGs are restricted and served safely, and STL files render in a built-in drag-to-rotate viewer.
 - Track materials with colour in collapsible type groups, with search, filters, sorting, searchable dropdowns (add new types, colours and units inline), stock health status, and quick copy/edit workflows.
 - Material creation/editing is managed in the Materials tab (Admin no longer contains a duplicate add-material form).
-- Manage CRM Lite customer records (name, address, email, phone, notes) with recent order history lookup.
+- Manage customer records with company and contact details, notes, search, archiving, and order history. Customer names must be unique within the workshop; archived records remain available under “Show archived customers”.
+- Existing jobs are linked to customers when their names uniquely match within the workshop. Ambiguous historical names are left unlinked rather than attributed to the wrong customer.
 - Manage supplier records, website URLs, and material purchase history (material, quantity, cost, date, notes) from a dedicated Suppliers tab.
 - Track margin reporting by machine, material type, and customer from the Reports page.
 - Monitor delivery and utilization KPIs including on-time rate, overdue open jobs, queued runtime, and per-machine utilization.

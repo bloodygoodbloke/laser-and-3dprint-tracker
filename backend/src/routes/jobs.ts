@@ -8,6 +8,16 @@ import { normalizeStoredMinutes } from "../printTime.js";
 import { parseSupportedModelUrl, resolveSourceImageUrl } from "./model-metadata.js";
 
 const router = Router();
+const findCustomerId = async (workspaceId: string, value: unknown) => {
+  const name = String(value || "").trim().toLowerCase();
+  if (!name) return null;
+  const customers = await prisma.customer.findMany({
+    where: { workspaceId, archivedAt: null },
+    select: { id: true, name: true },
+  });
+  const matches = customers.filter((customer) => customer.name.trim().toLowerCase() === name);
+  return matches.length === 1 ? matches[0].id : null;
+};
 const normalizeItemCount = (value: unknown) => {
   const count = Number(value);
   return Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
@@ -71,6 +81,7 @@ router.get("/", async (_req, res) => {
 router.post("/", async (req, res) => {
   const workspaceId = req.auth!.workspaceId;
   const { name, customer, machineType, estTimeMinutes, machineRunTimeMinutes, setupTimeMinutes, postProcessingMinutes, labourTimeMinutes, itemCount, status, jobNumber, materials = [] } = req.body;
+  const customerId = await findCustomerId(workspaceId, customer);
   const { isRush, isSetupFee, isDelivery, setupFee, deliveryCharge, paymentStatus, depositPaidAmount, dueDate, queuePosition, qaChecklist, qaPassed, reworkCost, reworkNotes, failureReason, failureWasteGrams, failureCost, sourceUrl } = req.body;
 
   let normalizedEstTime: number;
@@ -93,6 +104,7 @@ router.post("/", async (req, res) => {
     jobNumber: generatedNumber,
     name,
     customer,
+    customerId,
     sourceUrl: String(sourceUrl || ""),
     machineType,
     estTimeMinutes: normalizedEstTime,
@@ -284,6 +296,9 @@ router.put("/:id", async (req, res) => {
     if (!previousJob) {
       return res.status(404).json({ error: "Job not found" });
     }
+    const customerId = customer === undefined || customer === previousJob.customer
+      ? previousJob.customerId
+      : await findCustomerId(req.auth!.workspaceId, customer);
 
     await prisma.jobMaterial.deleteMany({ where: { jobId: id } });
 
@@ -295,6 +310,7 @@ router.put("/:id", async (req, res) => {
       jobNumber: jobNumber || undefined,
       name,
       customer,
+      customerId,
       sourceUrl: String(sourceUrl || ""),
       machineType,
       estTimeMinutes: normalizedEstTime,
