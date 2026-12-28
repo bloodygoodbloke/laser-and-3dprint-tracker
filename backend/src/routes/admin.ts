@@ -195,13 +195,18 @@ router.post("/backup", async (req, res) => {
       });
     }
 
+    const restoredCustomers = await tx.customer.findMany({ where: { workspaceId }, select: { id: true, name: true } });
     for (const job of jobs) {
+      const matches = restoredCustomers.filter((customer) => customer.name.trim().toLowerCase() === String(job.customer || "").trim().toLowerCase());
       await tx.job.create({
         data: {
           workspaceId,
           jobNumber: job.jobNumber || `JOB-${String((jobs as Array<any>).indexOf(job) + 1).padStart(4, "0")}`,
           name: job.name,
           customer: job.customer,
+          customerId: restoredCustomers.some((customer) => customer.id === job.customerId)
+            ? job.customerId
+            : job.customerId === undefined && matches.length === 1 ? matches[0].id : null,
           sourceUrl: String(job.sourceUrl || ""),
           filePath: job.filePath ? String(job.filePath) : null,
           sourceImageUrl: String(job.sourceImageUrl || ""),
@@ -270,18 +275,26 @@ router.post("/backup/customers", async (req, res) => {
   const customers = toRecordArray(req.body?.customers);
 
   await prisma.$transaction(async (tx) => {
-    await tx.customer.deleteMany();
+    await tx.customer.deleteMany({ where: { workspaceId } });
+    const customerIdMap = new Map<string, string>();
     for (const customer of customers) {
-      await tx.customer.create({
+      const created = await tx.customer.create({
         data: {
           workspaceId,
           name: String(customer.name || "").trim(),
+          companyName: String(customer.companyName || "").trim(),
+          archivedAt: customer.archivedAt ? new Date(String(customer.archivedAt)) : null,
           address: String(customer.address || "").trim(),
           email: String(customer.email || "").trim(),
           phone: String(customer.phone || "").trim(),
           notes: String(customer.notes || "").trim(),
         },
       });
+      if (customer.id) customerIdMap.set(String(customer.id), created.id);
+    }
+    const jobs = await tx.job.findMany({ where: { workspaceId, customerId: { not: null } }, select: { id: true, customerId: true } });
+    for (const job of jobs) {
+      await tx.job.update({ where: { id: job.id }, data: { customerId: customerIdMap.get(job.customerId!) || null } });
     }
   });
 
@@ -699,17 +712,23 @@ router.post("/backup/full", async (req, res) => {
       });
     }
 
+    const customerIdMap = new Map<string, string>();
+    const restoredCustomers: Array<{ id: string; name: string }> = [];
     for (const customer of customers) {
-      await tx.customer.create({
+      const created = await tx.customer.create({
         data: {
           workspaceId,
           name: String(customer.name || "").trim(),
+          companyName: String(customer.companyName || "").trim(),
+          archivedAt: customer.archivedAt ? new Date(String(customer.archivedAt)) : null,
           address: String(customer.address || "").trim(),
           email: String(customer.email || "").trim(),
           phone: String(customer.phone || "").trim(),
           notes: String(customer.notes || "").trim(),
         },
       });
+      if (customer.id) customerIdMap.set(String(customer.id), created.id);
+      restoredCustomers.push({ id: created.id, name: created.name });
     }
 
     const supplierIdMap = new Map<string, string>();
@@ -749,12 +768,14 @@ router.post("/backup/full", async (req, res) => {
     }
 
     for (const job of jobs) {
+      const matches = restoredCustomers.filter((customer) => customer.name.trim().toLowerCase() === String(job.customer || "").trim().toLowerCase());
       const createdJob = await tx.job.create({
         data: {
           workspaceId,
           jobNumber: job.jobNumber || `JOB-${String((jobs as Array<any>).indexOf(job) + 1).padStart(4, "0")}`,
           name: job.name,
           customer: job.customer,
+          customerId: customerIdMap.get(String(job.customerId || "")) || (job.customerId === undefined && matches.length === 1 ? matches[0].id : null),
           sourceUrl: String(job.sourceUrl || ""),
           filePath: job.filePath ? String(job.filePath) : null,
           sourceImageUrl: String(job.sourceImageUrl || ""),

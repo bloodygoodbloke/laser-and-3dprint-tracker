@@ -137,13 +137,13 @@ const api = {
     if (!res.ok) throw new Error("Failed to create purchase record");
     return res.json();
   },
-  async createCustomer(payload: Partial<Customer>) {
+  async createCustomer(payload: Partial<Customer> & { jobId?: string }) {
     const res = await fetch("/api/customers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error("Failed to create customer");
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Failed to create customer");
     return res.json();
   },
   async updateCustomer(id: string, payload: Partial<Customer>) {
@@ -152,14 +152,14 @@ const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error("Failed to update customer");
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Failed to update customer");
     return res.json();
   },
   async deleteCustomer(id: string) {
     const res = await fetch(`/api/customers/${id}`, {
       method: "DELETE",
     });
-    if (!res.ok) throw new Error("Failed to delete customer");
+    if (!res.ok) throw new Error("Failed to archive customer");
   },
   async getCustomerOrders(id: string): Promise<{ customer: Customer; jobs: Job[] }> {
     const res = await fetch(`/api/customers/${id}/orders`);

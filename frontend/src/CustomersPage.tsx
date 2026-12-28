@@ -1,8 +1,9 @@
-import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import type { Customer, Job } from "./types";
 
 interface CustomerForm {
   name: string;
+  companyName: string;
   address: string;
   email: string;
   phone: string;
@@ -38,12 +39,20 @@ export default function CustomersPage({
   customerHistory,
   customerMessage,
 }: CustomersPageProps) {
+  const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const query = search.trim().toLowerCase();
+  const visibleCustomers = customers.filter((customer) =>
+    Boolean(customer.archivedAt) === showArchived
+    && [customer.name, customer.companyName, customer.email, customer.phone, customer.address, customer.notes]
+      .some((value) => String(value || "").toLowerCase().includes(query)),
+  );
   return (
     <section className="rounded-3xl border border-slate-800 bg-slate-900 p-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-semibold">CRM Lite customers</h2>
-          <p className="mt-2 text-sm text-slate-400">Manage customer records (name, address, email, phone, notes) and review recent order history.</p>
+          <h2 className="text-xl font-semibold">Customers</h2>
+          <p className="mt-2 text-sm text-slate-400">Manage customer records and review order history.</p>
         </div>
         {editingCustomerId ? (
           <button type="button" onClick={resetCustomerForm} className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300">Cancel edit</button>
@@ -56,6 +65,10 @@ export default function CustomersPage({
           <label className="flex items-center gap-4 text-sm text-slate-300">
             <span className="w-40 shrink-0">Name</span>
             <input value={customerForm.name} onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2" required />
+          </label>
+          <label className="flex items-center gap-4 text-sm text-slate-300">
+            <span className="w-40 shrink-0">Company (optional)</span>
+            <input value={customerForm.companyName} onChange={(e) => setCustomerForm({ ...customerForm, companyName: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2" />
           </label>
           <label className="flex items-center gap-4 text-sm text-slate-300">
             <span className="w-40 shrink-0">Address</span>
@@ -80,18 +93,28 @@ export default function CustomersPage({
 
         <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950 p-4">
           <h3 className="text-lg font-semibold text-white">Customers</h3>
+          <label className="block text-sm text-slate-300">
+            Search customers
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2" />
+          </label>
+          <label className="flex items-center gap-2 text-sm text-slate-300">
+            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+            Show archived customers
+          </label>
           <div className="space-y-2">
-            {customers.map((customer) => (
+            {!visibleCustomers.length ? <p className="text-sm text-slate-400">No customers found.</p> : null}
+            {visibleCustomers.map((customer) => (
               <div key={customer.id} className="rounded-xl border border-slate-800 bg-slate-900 p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="font-medium text-white">{customer.name}</p>
+                    {customer.companyName ? <p className="text-xs text-slate-400">{customer.companyName}</p> : null}
                     <p className="text-xs text-slate-400">{customer.email || "No email"} • {customer.phone || "No phone"}</p>
                   </div>
                   <div className="flex gap-2">
                     <button type="button" onClick={() => loadCustomerOrders(customer.id)} className="rounded-full border border-cyan-700 px-3 py-1 text-xs text-cyan-300">Order history</button>
                     <button type="button" onClick={() => startEditingCustomer(customer)} className="mf-btn mf-btn--sm">Edit</button>
-                    <button type="button" onClick={() => removeCustomer(customer.id)} className="mf-btn mf-btn--sm mf-btn--danger">Delete</button>
+                    {!customer.archivedAt ? <button type="button" onClick={() => removeCustomer(customer.id)} className="mf-btn mf-btn--sm mf-btn--danger">Archive</button> : null}
                   </div>
                 </div>
                 {customer.address ? <p className="mt-2 text-xs text-slate-400">{customer.address}</p> : null}
@@ -104,7 +127,7 @@ export default function CustomersPage({
 
       {selectedCustomerId ? (
         <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-950 p-4">
-          <h3 className="text-lg font-semibold text-white">Recent order history</h3>
+          <h3 className="text-lg font-semibold text-white">Order history — {customers.find((customer) => customer.id === selectedCustomerId)?.name}</h3>
           {customerHistory.length ? (
             <div className="mt-3 space-y-2">
               {customerHistory.map((job) => (

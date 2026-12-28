@@ -17,7 +17,7 @@ function fixture(t) {
   const filename = path.join(dir, "test.db");
   const db = new DatabaseSync(filename);
   for (const entry of fs.readdirSync(migrations, { withFileTypes: true })
-    .filter((item) => item.isDirectory() && item.name !== ownershipMigration)
+    .filter((item) => item.isDirectory() && item.name < ownershipMigration)
     .sort((a, b) => a.name.localeCompare(b.name))) {
     db.exec(fs.readFileSync(path.join(migrations, entry.name, "migration.sql"), "utf8"));
   }

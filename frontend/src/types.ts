@@ -77,6 +77,8 @@ export interface BillingSettings {
 export interface Customer {
   id: string;
   name: string;
+  companyName?: string;
+  archivedAt?: string | null;
   address?: string;
   email?: string;
   phone?: string;
