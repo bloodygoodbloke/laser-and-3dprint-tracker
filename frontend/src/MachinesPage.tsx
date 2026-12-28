@@ -127,7 +127,7 @@ export default function MachinesPage({
                   return (
                     <p className="text-sm text-slate-500">
                       Purchased {machineSetting.purchaseDate || "not set"} • Run so far {formatHoursAsDuration(lifecycle.usedHours)} • Remaining {formatHoursAsDuration(lifecycle.remainingHours)} • Est. replacement{" "}
-                      {lifecycle.replacementDate ? formatDate(lifecycle.replacementDate) : machineSetting.purchaseDate ? "n/a (no runtime logged yet)" : "set a purchase date"}
+                      {lifecycle.replacementDate ? formatDate(lifecycle.replacementDate) : machineSetting.purchaseDate ? "n/a (insufficient usage history)" : "set a purchase date"}
                     </p>
                   );
                 })()}

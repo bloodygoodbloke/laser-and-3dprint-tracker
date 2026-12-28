@@ -26,6 +26,7 @@ import {
   saveBillingSettingsToLocalBackup,
 } from "./billingSettings";
 import { computeInvoiceChargeBreakdown, computeRuntimeBreakdown, openInvoicePrintWindow } from "./invoicing";
+import { groupMarginByCustomer, groupMarginByMachine, groupMarginByMaterialType } from "./reporting";
 import { getBaseUnit } from "./materialsCatalog";
 import HelpPage from "./HelpPage";
 import { parseMakerWorldUrl } from "./makerworldImport";
@@ -1413,77 +1414,6 @@ function App() {
     return Number(getInvoiceChargeBreakdown(job).customerCharge) - Number(getBaseCostTotal(job));
   };
   const getCostButtonLabel = (job: Job) => (job.cost ? "Refresh costs" : "Calculate cost");
-  const jobsWithCost = useMemo(() => jobs.filter((job) => job.cost), [jobs]);
-  const marginByMachine = useMemo(() => {
-    const grouped = new Map<string, { jobs: number; revenue: number; base: number; margin: number }>();
-    jobsWithCost.forEach((job) => {
-      const key = String(job.machineType || "Other");
-      const revenue = Number(getInvoiceChargeBreakdown(job).customerCharge || 0);
-      const base = Number(getBaseCostTotal(job) || 0);
-      const current = grouped.get(key) || { jobs: 0, revenue: 0, base: 0, margin: 0 };
-      current.jobs += 1;
-      current.revenue += revenue;
-      current.base += base;
-      current.margin += revenue - base;
-      grouped.set(key, current);
-    });
-    return Array.from(grouped.entries())
-      .map(([label, metrics]) => ({ label, ...metrics, marginPercent: metrics.revenue > 0 ? (metrics.margin / metrics.revenue) * 100 : 0 }))
-      .sort((left, right) => right.margin - left.margin);
-  }, [jobsWithCost, billingSettings]);
-  const marginByCustomer = useMemo(() => {
-    const grouped = new Map<string, { jobs: number; revenue: number; base: number; margin: number }>();
-    jobsWithCost.forEach((job) => {
-      const key = String(job.customer || "Walk-in customer");
-      const revenue = Number(getInvoiceChargeBreakdown(job).customerCharge || 0);
-      const base = Number(getBaseCostTotal(job) || 0);
-      const current = grouped.get(key) || { jobs: 0, revenue: 0, base: 0, margin: 0 };
-      current.jobs += 1;
-      current.revenue += revenue;
-      current.base += base;
-      current.margin += revenue - base;
-      grouped.set(key, current);
-    });
-    return Array.from(grouped.entries())
-      .map(([label, metrics]) => ({ label, ...metrics, marginPercent: metrics.revenue > 0 ? (metrics.margin / metrics.revenue) * 100 : 0 }))
-      .sort((left, right) => right.margin - left.margin);
-  }, [jobsWithCost, billingSettings]);
-  const marginByMaterialType = useMemo(() => {
-    const grouped = new Map<string, { jobs: number; allocatedRevenue: number; allocatedBase: number; allocatedMargin: number }>();
-    jobsWithCost.forEach((job) => {
-      const revenue = Number(getInvoiceChargeBreakdown(job).customerCharge || 0);
-      const base = Number(getBaseCostTotal(job) || 0);
-      const margin = revenue - base;
-      const materialLines = (job.materials || []).map((entry) => ({
-        type: String(entry.material?.type || "Other"),
-        lineBase: Number(entry.usageQuantity || 0) * Number(entry.usageUnitCost || 0),
-      }));
-      const totalMaterialBase = materialLines.reduce((sum, line) => sum + line.lineBase, 0);
-
-      if (!materialLines.length || totalMaterialBase <= 0) {
-        const fallback = grouped.get("Unspecified") || { jobs: 0, allocatedRevenue: 0, allocatedBase: 0, allocatedMargin: 0 };
-        fallback.jobs += 1;
-        fallback.allocatedRevenue += revenue;
-        fallback.allocatedBase += base;
-        fallback.allocatedMargin += margin;
-        grouped.set("Unspecified", fallback);
-        return;
-      }
-
-      materialLines.forEach((line) => {
-        const share = line.lineBase / totalMaterialBase;
-        const current = grouped.get(line.type) || { jobs: 0, allocatedRevenue: 0, allocatedBase: 0, allocatedMargin: 0 };
-        current.jobs += 1;
-        current.allocatedRevenue += revenue * share;
-        current.allocatedBase += base * share;
-        current.allocatedMargin += margin * share;
-        grouped.set(line.type, current);
-      });
-    });
-    return Array.from(grouped.entries())
-      .map(([label, metrics]) => ({ label, ...metrics, marginPercent: metrics.allocatedRevenue > 0 ? (metrics.allocatedMargin / metrics.allocatedRevenue) * 100 : 0 }))
-      .sort((left, right) => right.allocatedMargin - left.allocatedMargin);
-  }, [jobsWithCost, billingSettings]);
   const deliveryAndUtilization = useMemo(() => {
     const today = new Date();
     const todayStart = new Date(today);
@@ -1549,6 +1479,9 @@ function App() {
     });
   }, [jobs, reportCustomerFilter, reportEndDate, reportMachineFilter, reportStartDate, reportStatusFilter]);
   const reportJobsWithCost = useMemo(() => reportJobs.filter((job) => job.cost), [reportJobs]);
+  const marginByMachine = useMemo(() => groupMarginByMachine(reportJobsWithCost, billingSettings), [reportJobsWithCost, billingSettings]);
+  const marginByCustomer = useMemo(() => groupMarginByCustomer(reportJobsWithCost, billingSettings), [reportJobsWithCost, billingSettings]);
+  const marginByMaterialType = useMemo(() => groupMarginByMaterialType(reportJobsWithCost, billingSettings), [reportJobsWithCost, billingSettings]);
   const reportSummary = useMemo(() => {
     const totals = reportJobsWithCost.reduce((sum, job) => {
       const baseCost = Number(getBaseCostTotal(job) || 0);
