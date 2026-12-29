@@ -410,11 +410,13 @@ model Membership {
   userId      String
   workspaceId String
   role        String    @default("Staff")
+  state       String    @default("Active")
   createdAt   DateTime  @default(now())
   user        User      @relation(fields: [userId], references: [id])
   workspace   Workspace @relation(fields: [workspaceId], references: [id])
 
   @@unique([userId, workspaceId])
+  @@index([workspaceId, state])
 }
 
 model Invite {

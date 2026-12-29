@@ -2,12 +2,12 @@
 
 ## Alpha boundary
 
-The current release is a **private, single-workshop alpha** for a small trusted group of invited people.
+The current release is a **private alpha** for a small trusted group of invited people.
 
-- There is exactly one supported workshop.
-- Every active Owner and Staff member shares that workshop's jobs, customers, suppliers, materials, billing settings, equipment data and uploaded files.
-- There is no workspace creation, switching or independent customer onboarding.
-- This release does **not** provide private or isolated data between workshops. Do not invite people who should have a separate business data boundary.
+- Workspace creation, membership-aware selection and workspace-specific Owner/Staff checks are available.
+- Every active Owner and Staff member in a selected workspace shares its workflows.
+- Operational data and file/backup isolation between independently created workspaces is not complete.
+- This release does **not** yet guarantee private or isolated data between workshops. Do not invite people who should have a separate business data boundary.
 - The long-term multi-workshop design in `docs/architecture/` remains approved direction, not completed functionality.
 
 ## Access and role matrix
@@ -21,7 +21,7 @@ The current release is a **private, single-workshop alpha** for a small trusted 
 | Billing audit log | No | Yes | The UI and backend restrict this financial history. |
 | Bambu ingest and simulation | No | Yes | The integration is coming soon; Owner-only backend guards also block direct API calls by Staff. |
 | Backup export, restore, storage check, material import and seed | No | Yes | Destructive routes are Owner-only. |
-| Invite, approve or remove access | No | Owner plus server-configured super-admin flag | Keep at least one such operator available. |
+| Invite, approve or remove access | No | Owner | Kept within the selected workspace. |
 
 The backend rejects removing or demoting the final Owner.
 
@@ -41,7 +41,7 @@ Legacy data migration and `--post-backfill` verification must be run on a copy w
 ## Manual alpha-readiness checklist
 
 - Confirm the deployment has authentication configured and `AUTH_DISABLED` is not set in production.
-- Confirm exactly one workspace exists.
+- Until the separate data/file isolation gate is complete, keep production to the single intended legacy workspace and do not create additional workspaces.
 - Confirm the intended Owner/super-admin membership is present and one approved Owner remains after every access change.
 - Invite only intended email addresses; test that an uninvited identity receives `403`.
 - Sign in as Staff and confirm normal workshop workflows work while billing writes, audit, access management, backup, restore, seed and storage check are denied.

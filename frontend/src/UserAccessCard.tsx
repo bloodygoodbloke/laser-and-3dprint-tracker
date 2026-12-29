@@ -72,8 +72,8 @@ export default function UserAccessCard() {
 
   return (
     <section className="rounded-3xl border border-cyan-700/40 bg-slate-900 p-6">
-      <h2 className="text-xl font-semibold">User access (super admin)</h2>
-      <p className="mt-2 text-sm text-slate-400">Invite people by email, or approve people who have signed in and are waiting for access.</p>
+      <h2 className="text-xl font-semibold">Workspace access</h2>
+      <p className="mt-2 text-sm text-slate-400">Invite people by email and manage active members in this workspace.</p>
       {message ? <p className="mt-3 text-sm text-cyan-300" role="status">{message}</p> : null}
 
       <form onSubmit={invite} className="mt-4 flex flex-wrap items-end gap-3">

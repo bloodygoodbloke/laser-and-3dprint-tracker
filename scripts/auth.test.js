@@ -92,7 +92,10 @@ test("privileged routes enforce effective membership roles", async (t) => {
   const bootstrapContext = await resolveMemberFromDatabase(bootstrapClaims);
   assert.equal(bootstrapContext.role, "Owner");
   await prisma.membership.deleteMany({ where: { userId: bootstrapContext.userId } });
-  assert.equal(await resolveMemberFromDatabase(bootstrapClaims), null);
+  await assert.rejects(
+    resolveMemberFromDatabase(bootstrapClaims),
+    (error) => error?.name === "WorkspaceCreationAvailableError",
+  );
   const removedMemberApp = (await loadDep("express")).default();
   removedMemberApp.use("/api", createAuthMiddleware({
     verify: async () => bootstrapClaims,
@@ -130,7 +133,11 @@ test("privileged routes enforce effective membership roles", async (t) => {
       return { subject: token, email: `${token}@example.com`, name: token };
     },
     resolveMember: async (claims) => ({
-      userId: claims.subject, workspaceId: workspace.id, email: claims.email, ...roles[claims.subject],
+      userId: claims.subject,
+      workspaceId: workspace.id,
+      membershipId: `membership-${claims.subject}`,
+      email: claims.email,
+      ...roles[claims.subject],
     }),
     publicPaths: ["/health", "/version"],
   });
@@ -192,7 +199,7 @@ test("privileged routes enforce effective membership roles", async (t) => {
     }
   }
   assert.equal((await prisma.material.findFirst({ where: { name: "Keep" } })).name, "Keep");
-  assert.equal((await request("GET", "/api/access", "owner")).status, 403);
+  assert.equal((await request("GET", "/api/access", "owner")).status, 200);
   assert.equal((await request("GET", "/api/access", "admin")).status, 200);
   assert.equal((await request("POST", "/api/access/invites", "admin", { email: "new@example.com", role: "Staff" })).status, 201);
   const finalOwner = await prisma.user.create({
@@ -215,7 +222,7 @@ test("privileged routes enforce effective membership roles", async (t) => {
     },
   });
   assert.equal((await request("DELETE", `/api/access/users/${finalOwner.id}/membership`, "admin")).status, 204);
-  assert.equal(await prisma.membership.count({ where: { workspaceId: workspace.id, role: "Owner" } }), 1);
+  assert.equal(await prisma.membership.count({ where: { workspaceId: workspace.id, role: "Owner", state: "Active" } }), 1);
   assert.equal(secondOwner.id.length > 0, true);
   assert.equal((await request("GET", "/api/billing-audit", "owner")).status, 200);
   const exported = await request("GET", "/api/admin/backup/full", "owner");

@@ -1,5 +1,6 @@
 import { useState, type ChangeEvent, CSSProperties, Dispatch, FormEvent, SetStateAction } from "react";
 import UserAccessCard from "./UserAccessCard";
+import WorkspaceSettingsCard from "./WorkspaceSettingsCard";
 import type { BillingSettings } from "./types";
 import { formatBuildDate, formatDeploymentInfo, type VersionInfo } from "./version";
 
@@ -21,7 +22,7 @@ interface DefaultTheme {
 }
 
 interface AdminPageProps {
-  isSuperAdmin: boolean;
+  canManageWorkspace: boolean;
   adminTextColor: string;
   adminSectionStyle: CSSProperties;
   adminCardStyle: CSSProperties;
@@ -47,7 +48,7 @@ interface AdminPageProps {
 }
 
 export default function AdminPage({
-  isSuperAdmin,
+  canManageWorkspace,
   adminTextColor,
   adminSectionStyle,
   adminCardStyle,
@@ -99,7 +100,8 @@ export default function AdminPage({
 
   return (
     <div className="space-y-6" style={{ color: adminTextColor }}>
-      {isSuperAdmin ? <UserAccessCard /> : null}
+      {canManageWorkspace ? <UserAccessCard /> : null}
+      {canManageWorkspace ? <WorkspaceSettingsCard activeWorkspaceId={workspaceId} /> : null}
       <section className="rounded-3xl border border-slate-800 bg-slate-900 p-6" style={adminSectionStyle}>
         <h2 className="text-xl font-semibold">Admin backup & data tools</h2>
         <p className="mt-2 text-sm text-slate-400" style={adminMutedTextStyle}>Export jobs, materials, and the full app data snapshot, then restore them later if needed.</p>

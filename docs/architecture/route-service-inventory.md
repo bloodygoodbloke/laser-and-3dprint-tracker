@@ -129,13 +129,13 @@ These routes do not persist tenant data in the current code, but still require a
 
 | Service/path | Tenant risk | Required change |
 | --- | --- | --- |
-| `auth.resolveMemberFromDatabase` (`auth.ts:34-67`) | Always uses first membership and creates initial Owner without multi-workspace selection | #81 selection/listing and membership lifecycle; role from current membership |
-| `getDefaultWorkspace` (`auth.ts:14-17`) | “Oldest workspace” behavior becomes invalid once another workspace exists | Use only during explicitly gated legacy bootstrap/migration; never for normal request selection |
+| `auth.resolveMemberFromDatabase` (`backend/src/auth.ts`) | Must resolve one active membership and reject ambiguous selection | #81 implemented selector validation, workspace listing and active-membership lifecycle; role and permissions come from the current membership |
+| `getBootstrapWorkspace` (`backend/src/auth.ts`) | Initial-owner bootstrap becomes ambiguous when multiple workspaces exist | Intentionally fails closed outside a single-workspace bootstrap; normal requests never use it for selection |
 | `storage/*` (`storage/index.ts`, providers) | Flat names and whole-store list; provider interface cannot express tenant metadata | Extend keying/metadata in #85; do not expose `list()` to normal workspace services |
 | `findMissingStoredFiles` / `reconcileJobFiles` (`storage/index.ts:48-63`, `admin.ts:125-136`) | Lists/checks/clears globally | Scope to active-workspace `FileAsset` set |
 | Bambu dashboard cache (`bambu.ts:7-10,342-352`) | Cross-request cache is process-global | Key by workspace or remove; never cache a response before tenant context is resolved |
 | job sequence helper (`jobs.ts:29-37`) | Global `jobNumber` scan and race retry | Workspace-scoped sequence strategy with concurrency-safe uniqueness |
-| frontend API (`frontend/src/api.ts`) | No active workspace header/selection yet; fetch wrapper only adds token | #81 sends only a selector; backend validates it |
+| frontend fetch wrapper (`frontend/src/auth.ts`) | A stale or ambiguous selector must not silently choose a tenant | #81 persists an explicit `X-Workspace-Id`, clears stale selection, and presents workspace selection |
 | frontend billing local cache (`frontend/src/billingSettings.ts:8,143-151`) | A global browser key can cross workspace switch | Namespace by user/workspace or remove |
 | frontend reports/invoices/CSV (`App.tsx`, report and invoice components) | Derived files inherit whatever the API returns | Must consume scoped API only; tests must detect A/B data bleed |
 | Prisma client (`backend/src/prisma.ts`) | No query extension/service guard prevents missing predicates | Add a scoped repository boundary or extension that requires context; verify no route bypass |

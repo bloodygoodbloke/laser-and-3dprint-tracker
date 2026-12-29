@@ -1,10 +1,11 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
 import { findMissingStoredFiles } from "../storage/index.js";
-import { requireOwner } from "../authMiddleware.js";
+import { requirePermission } from "../authMiddleware.js";
+import { PERMISSIONS } from "../permissions.js";
 
 const router = Router();
-router.use(requireOwner);
+router.use(requirePermission(PERMISSIONS.BACKUPS_MANAGE));
 
 const BACKUP_SCHEMA_VERSION = "2026-07-24";
 

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
-import { requireOwner } from "../authMiddleware.js";
+import { requirePermission } from "../authMiddleware.js";
+import { PERMISSIONS } from "../permissions.js";
 
 const router = Router();
 const DASHBOARD_CACHE_TTL_MS = 10000;
@@ -365,7 +366,7 @@ router.get("/status", async (_req, res) => {
   res.json(statuses);
 });
 
-router.post("/ingest/status", requireOwner, async (req, res) => {
+router.post("/ingest/status", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE), async (req, res) => {
   const workspaceId = req.auth!.workspaceId;
   const payload = (req.body || {}) as Record<string, unknown>;
   const device = await upsertDevice(payload, workspaceId);
@@ -441,7 +442,7 @@ router.post("/ingest/status", requireOwner, async (req, res) => {
   res.status(201).json({ ingested: true, deviceId: device.id, jobId: job?.id || null });
 });
 
-router.post("/ingest/event", requireOwner, async (req, res) => {
+router.post("/ingest/event", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE), async (req, res) => {
   const workspaceId = req.auth!.workspaceId;
   const payload = (req.body || {}) as Record<string, unknown>;
   const device = await upsertDevice(payload, workspaceId);
@@ -525,7 +526,7 @@ router.post("/ingest/event", requireOwner, async (req, res) => {
   res.status(201).json({ ingested: true, deviceId: device.id, jobId: job?.id || null, eventType });
 });
 
-router.post("/simulate/tick", requireOwner, async (req, res) => {
+router.post("/simulate/tick", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE), async (req, res) => {
   const workspaceId = req.auth!.workspaceId;
   const payload = (req.body || {}) as Record<string, unknown>;
   const serial = String(payload.serial || "BAMBU-SIM-001");

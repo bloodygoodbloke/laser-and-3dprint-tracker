@@ -33,6 +33,14 @@ const getMsal = async () => {
 };
 
 const activeAccount = (client: PublicClientApplication): AccountInfo | null => client.getActiveAccount() ?? client.getAllAccounts()[0] ?? null;
+const activeWorkspaceStorageKey = "makerflow.activeWorkspaceId";
+
+export const getActiveWorkspaceId = () => window.localStorage.getItem(activeWorkspaceStorageKey) ?? "";
+
+export const setActiveWorkspaceId = (workspaceId: string) => {
+  if (workspaceId) window.localStorage.setItem(activeWorkspaceStorageKey, workspaceId);
+  else window.localStorage.removeItem(activeWorkspaceStorageKey);
+};
 
 export const getSignedInAccount = async () => {
   if (!isEntraConfigured) return null;
@@ -77,9 +85,10 @@ export const installAuthFetch = () => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
     if (!url.startsWith("/api/") && !url.startsWith("/uploads/")) return originalFetch(input, init);
     const token = await getIdToken();
-    if (!token) return originalFetch(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    headers.set("Authorization", `Bearer ${token}`);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const workspaceId = getActiveWorkspaceId();
+    if (workspaceId) headers.set("X-Workspace-Id", workspaceId);
     return originalFetch(input, { ...init, headers });
   };
 };

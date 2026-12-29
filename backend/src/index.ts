@@ -19,6 +19,7 @@ import modelMetadataRouter from "./routes/model-metadata.js";
 import { getVersionInfo } from "./version.js";
 import { authGate } from "./auth.js";
 import accessRouter from "./routes/access.js";
+import workspacesRouter from "./routes/workspaces.js";
 import { storage, contentTypeForName } from "./storage/index.js";
 
 const app = express();
@@ -46,6 +47,7 @@ app.use("/uploads", requireAuthForFiles);
 app.use("/makerworld-test", requireAuthForFiles);
 
 app.use("/api", accessRouter);
+app.use("/api/workspaces", workspacesRouter);
 app.use("/api/jobs", jobsRouter);
 app.use("/api/materials", materialsRouter);
 app.use("/api/billing-settings", billingRouter);

@@ -1,9 +1,12 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
+import { permissionsForRole, type WorkspacePermission } from "./permissions.js";
 
 export interface AuthContext {
   userId: string;
   workspaceId: string;
+  membershipId: string;
   role: string;
+  permissions: readonly WorkspacePermission[];
   email: string;
   isSuperAdmin: boolean;
 }
@@ -15,7 +18,21 @@ export interface TokenClaims {
 }
 
 export type TokenVerifier = (token: string) => Promise<TokenClaims>;
-export type MemberResolver = (claims: TokenClaims) => Promise<AuthContext | null>;
+export type MemberResolver = (claims: TokenClaims, workspaceSelector?: string) => Promise<AuthContext | null>;
+
+export class WorkspaceSelectionRequiredError extends Error {
+  constructor(public readonly workspaces: Array<{ id: string; name: string; role: string }>) {
+    super("Select a workspace to continue.");
+    this.name = "WorkspaceSelectionRequiredError";
+  }
+}
+
+export class WorkspaceCreationAvailableError extends Error {
+  constructor(public readonly identity: Pick<AuthContext, "userId" | "email" | "isSuperAdmin">) {
+    super("Create a workspace to continue.");
+    this.name = "WorkspaceCreationAvailableError";
+  }
+}
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -51,21 +68,56 @@ export const createAuthMiddleware = ({ verify, resolveMember, publicPaths = [] }
     }
 
     try {
-      const context = await resolveMember(claims);
-      if (!context) return res.status(403).json({ error: "Your account is awaiting approval or an invitation." });
+      const selector = String(req.header("X-Workspace-Id") ?? "").trim() || undefined;
+      const context = await resolveMember(claims, selector);
+      if (!context) {
+        if (selector) {
+          return res.status(403).json({
+            error: "The selected workspace is no longer available to your account.",
+            code: "WORKSPACE_ACCESS_DENIED",
+          });
+        }
+        return res.status(403).json({ error: "Your account is awaiting approval or an invitation." });
+      }
       if (context.role !== "Owner" && context.role !== "Staff") {
         return res.status(403).json({ error: "A valid workspace role is required." });
       }
       req.auth = context;
       return next();
     } catch (error) {
+      if (error instanceof WorkspaceSelectionRequiredError) {
+        return res.status(409).json({
+          error: error.message,
+          code: "WORKSPACE_SELECTION_REQUIRED",
+          workspaces: error.workspaces,
+        });
+      }
+      if (error instanceof WorkspaceCreationAvailableError) {
+        if (req.method === "POST" && req.path.replace(/\/$/, "") === "/workspaces") {
+          req.auth = {
+            ...error.identity,
+            workspaceId: "",
+            membershipId: "",
+            role: "WorkspaceCreator",
+            permissions: [],
+          };
+          return next();
+        }
+        return res.status(403).json({
+          error: error.message,
+          code: "WORKSPACE_CREATION_AVAILABLE",
+        });
+      }
       console.error("Authorization lookup failed", error instanceof Error ? error.message : error);
       return res.status(500).json({ error: "Could not verify access." });
     }
   };
 };
 
-export const requireOwner: RequestHandler = (req, res, next) => {
-  if (req.auth?.role !== "Owner") return res.status(403).json({ error: "Owner access required." });
+export const requirePermission = (permission: WorkspacePermission): RequestHandler => (req, res, next) => {
+  const permissions = req.auth?.permissions ?? permissionsForRole(req.auth?.role ?? "");
+  if (!permissions.includes(permission)) {
+    return res.status(403).json({ error: "Workspace permission denied.", permission });
+  }
   return next();
 };

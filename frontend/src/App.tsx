@@ -2401,7 +2401,7 @@ function App() {
 
         {activeTab === "admin" && (
           <AdminPage
-            isSuperAdmin={!!currentUser.isSuperAdmin}
+            canManageWorkspace={currentUser.role === "Owner"}
             adminTextColor={adminTextColor}
             adminSectionStyle={adminSectionStyle}
             adminCardStyle={adminCardStyle}

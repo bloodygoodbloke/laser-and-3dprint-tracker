@@ -1,6 +1,7 @@
 import { Router } from "express";
 import prisma from "../prisma.js";
-import { requireOwner } from "../authMiddleware.js";
+import { requirePermission } from "../authMiddleware.js";
+import { PERMISSIONS } from "../permissions.js";
 
 const router = Router();
 
@@ -64,7 +65,7 @@ router.get("/", async (_req, res) => {
   }
 });
 
-router.post("/", requireOwner, async (req, res) => {
+router.post("/", requirePermission(PERMISSIONS.SETTINGS_MANAGE), async (req, res) => {
   try {
     const payload = req.body || {};
     const existing = await prisma.billingSetting.findMany();
