@@ -21,6 +21,7 @@ export interface ReleaseHighlight {
 }
 
 export const WHATS_NEW: ReleaseHighlight[] = [
+  { text: "Owners can invite Staff or Owners with expiring, single-use workspace links", status: "available" },
   { text: "Redesigned Materials page with collapsible type groups, search, sorting and stock health status", status: "available" },
   { text: "MakerFlow User Guide with Quick Start, support card and collapsible help topics", status: "available" },
   { text: "MakerWorld import fills print time, materials and creator from the first print profile", status: "available" },

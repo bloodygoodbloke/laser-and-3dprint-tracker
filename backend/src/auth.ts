@@ -43,7 +43,7 @@ export const createEntraVerifier = (env: NodeJS.ProcessEnv = process.env): Token
 };
 
 // Access is by invitation or approval: unknown users are signed in but get no workspace until invited.
-export const resolveMemberFromDatabase: MemberResolver = async (claims, workspaceSelector) => {
+export const resolveMemberFromDatabase: MemberResolver = async (claims, workspaceSelector, identityIntent = "member") => {
   if (!claims.subject) return null;
 
   const existingUser = await prisma.user.findUnique({ where: { subject: claims.subject } });
@@ -54,6 +54,18 @@ export const resolveMemberFromDatabase: MemberResolver = async (claims, workspac
   });
 
   const isSuperAdmin = isSuperAdminEmail(claims.email);
+  if (identityIntent === "invite") {
+    return {
+      userId: user.id,
+      workspaceId: "",
+      membershipId: "",
+      role: "Invitee",
+      permissions: [],
+      email: claims.email,
+      isSuperAdmin,
+    };
+  }
+
   const toContext = (membership: { id: string; workspaceId: string; role: string }): AuthContext => ({
     userId: user.id,
     workspaceId: membership.workspaceId,
@@ -63,20 +75,6 @@ export const resolveMemberFromDatabase: MemberResolver = async (claims, workspac
     email: claims.email,
     isSuperAdmin,
   });
-
-  if (claims.email) {
-    const invite = await prisma.invite.findUnique({ where: { email: claims.email } });
-    if (invite) {
-      await prisma.$transaction([
-        prisma.membership.upsert({
-          where: { userId_workspaceId: { userId: user.id, workspaceId: invite.workspaceId } },
-          update: { role: invite.role, state: "Active" },
-          create: { userId: user.id, workspaceId: invite.workspaceId, role: invite.role, state: "Active" },
-        }),
-        prisma.invite.delete({ where: { id: invite.id } }),
-      ]);
-    }
-  }
 
   const memberships = await prisma.membership.findMany({
     where: { userId: user.id, state: "Active" },

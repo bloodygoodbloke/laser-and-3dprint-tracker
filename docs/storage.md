@@ -1,8 +1,10 @@
 # File storage
 
-Uploaded job files are stored through a `StorageService` (`backend/src/storage/`). The database keeps
-`filePath` as `/uploads/<uuid>.<ext>`, the API serves that URL, and the app fetches it with the sign-in token.
-Only the storage location changes between environments.
+Uploaded job files are stored through a `StorageService` (`backend/src/storage/`). `FileAsset` is the
+authorization source of truth: it stores the workspace, job, opaque asset ID, original name, content type,
+size, checksum and storage key. Public `filePath` values are `/uploads/<asset-id>.<ext>`; the server resolves
+the asset from the active workspace before reading bytes. New keys are partitioned as
+`workspaces/<workspaceId>/files/<assetId>/<randomName>.<ext>`.
 
 | Provider | Class | Used when |
 |---|---|---|
@@ -35,7 +37,10 @@ az containerapp update -n $APP -g $RG \
 `infra/setup.sh` and `infra/containerapp.yaml` do the same for new environments. Role assignments can take a few minutes.
 The storage account must allow the app's access (public network access, or the app's outbound IP in the firewall).
 
-Files already uploaded to the Azure Files share (`/data/uploads`) are not moved automatically. Copy them once, keeping the names:
+Files already uploaded to the Azure Files share (`/data/uploads`) are not moved automatically. The migration
+creates `FileAsset` metadata for every referenced legacy job file while preserving its flat storage key. Copy
+those existing objects once, keeping their names, and run the Admin storage check to identify missing or
+unreferenced legacy objects:
 
 ```bash
 az storage blob upload-batch --account-name $ACCOUNT --auth-mode login -d uploads -s ./uploads
@@ -47,17 +52,22 @@ Run it from a folder containing a copy of the share's `uploads` directory (downl
 Logs are prefixed `[storage]` and `[source-image]` (Container Apps log stream): provider and location at start-up,
 uploads, blob downloads, deletes, requested-but-missing files, and source-image lookups and failures.
 
-`GET /api/admin/storage/check` lists jobs whose `filePath` is not in storage. Restoring a backup runs the same
-check, clears dangling references and returns them as `missingFiles`.
+`GET /api/admin/storage/check` checks only `FileAsset` rows for the active workspace. It reports missing
+referenced objects, unreferenced partitioned objects and unscoped legacy objects without reading bytes or
+disclosing another workspace's metadata. Restoring a backup runs the same workspace-scoped consistency check,
+clears dangling references and returns them as `missingFiles`.
+
+`/uploads/<name>` cannot authorize by a raw filename. The route accepts only an opaque asset ID plus extension,
+resolves a matching active-workspace `FileAsset`, and returns 404 for missing, guessed or foreign-workspace IDs.
 
 ## Backup and recovery runbook
 
 ### Scope and readiness
 
-This runbook applies only to the [single-workshop closed alpha](closed-alpha.md). All active members share the
-workshop; current backup reads and restore deletes are not isolated by workspace. Never use these procedures to
-export or restore one workspace in a multi-workspace deployment, or import another workshop's backup. A database
-snapshot includes all workspaces, users, memberships and invitations, not just business data.
+This runbook applies only to the [closed alpha](closed-alpha.md). Database backup reads and restore deletes are
+workspace-scoped, but an Admin JSON export still does not contain file bytes. A full SQLite/storage snapshot
+includes all workspaces and remains a platform recovery operation. Do not copy file metadata or bytes between
+workspaces.
 
 The Owner-only Admin JSON export contains business records and file references, **not** uploaded bytes or access
 records. It is a portability export, not a complete disaster-recovery backup. A recoverable set needs a consistent
@@ -175,7 +185,7 @@ escalate rather than mixing database and file snapshots.
 ## Testing
 
 - Unit: `cd backend && npm run test:storage`
-- Local: start the app, upload an image to a job, confirm it previews and appears in `UPLOAD_PATH`; request `/uploads/missing.png` and expect 404 plus a `[storage] missing file` log.
+- Local: start the app, upload an image to a job, confirm it previews under `workspaces/<workspaceId>/files/` in `UPLOAD_PATH`; guessing another asset ID or `/uploads/missing.png` must return 404 without exposing storage metadata.
 - Azure: after deployment, upload an image, confirm the blob in the `uploads` container, reload the preview, then restart/redeploy the revision and confirm it still loads. Check the log stream for `blob uploaded` / `blob downloaded`.
 
 ## Source images

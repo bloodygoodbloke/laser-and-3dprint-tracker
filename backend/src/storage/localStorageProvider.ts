@@ -12,12 +12,18 @@ export class LocalStorageProvider implements StorageService {
 
   private resolve(name: string) {
     assertSafeStorageName(name);
-    return path.join(this.directory, name);
+    const resolved = path.resolve(this.directory, ...name.split("/"));
+    const root = path.resolve(this.directory);
+    if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+      throw new Error(`Invalid storage file name: ${name}`);
+    }
+    return resolved;
   }
 
   async put(name: string, data: Buffer) {
-    await fs.promises.mkdir(this.directory, { recursive: true });
-    await fs.promises.writeFile(this.resolve(name), data, { flag: "wx" });
+    const filePath = this.resolve(name);
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.promises.writeFile(filePath, data, { flag: "wx" });
     storageLog("local upload saved", { name, bytes: data.length, directory: this.directory });
   }
 
@@ -51,11 +57,22 @@ export class LocalStorageProvider implements StorageService {
   }
 
   async list() {
-    try {
-      return await fs.promises.readdir(this.directory);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
+    const names: string[] = [];
+    const walk = async (directory: string, prefix = "") => {
+      let entries;
+      try {
+        entries = await fs.promises.readdir(directory, { withFileTypes: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+      }
+      for (const entry of entries) {
+        const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) await walk(path.join(directory, entry.name), relative);
+        else if (entry.isFile()) names.push(relative);
+      }
+    };
+    await walk(this.directory);
+    return names.sort();
   }
 }

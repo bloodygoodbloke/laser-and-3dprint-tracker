@@ -110,12 +110,14 @@ test("workspace selection and role enforcement", async (t) => {
   await prisma.membership.update({ where: { id: alphaOwner.id }, data: { state: "Suspended" } });
   assert.equal(await resolveMemberFromDatabase({ subject: user.subject, email: user.email, name: user.name }, alpha.id), null);
   await prisma.invite.create({ data: { email: user.email, workspaceId: alpha.id, role: "Staff" } });
-  const reactivated = await resolveMemberFromDatabase(
+  assert.equal(
+    await resolveMemberFromDatabase(
     { subject: user.subject, email: user.email, name: user.name },
     alpha.id,
+    ),
+    null,
   );
-  assert.equal(reactivated.role, "Staff");
-  assert.equal((await prisma.membership.findUnique({ where: { id: alphaOwner.id } })).state, "Active");
+  assert.equal((await prisma.membership.findUnique({ where: { id: alphaOwner.id } })).state, "Suspended");
 
   const newcomer = await prisma.user.create({
     data: { subject: "newcomer-subject", email: "newcomer@example.com", name: "Newcomer" },

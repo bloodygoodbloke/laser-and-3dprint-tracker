@@ -390,11 +390,11 @@ function App() {
       if (settings) {
         const normalized = normalizeBillingSettingsForUi(settings);
         setBillingSettings(normalized);
-        saveBillingSettingsToLocalBackup(normalized);
+        saveBillingSettingsToLocalBackup(normalized, currentUser.workspaceId);
         return;
       }
 
-      const localBackup = readBillingSettingsFromLocalBackup();
+      const localBackup = readBillingSettingsFromLocalBackup(currentUser.workspaceId);
       if (localBackup) {
         setBillingSettings(localBackup);
         if (currentUser.role !== "Owner") {
@@ -406,7 +406,7 @@ function App() {
           const saved = await api.saveBillingSettings(localBackup);
           const normalized = normalizeBillingSettingsForUi((saved || localBackup) as BillingSettings);
           setBillingSettings(normalized);
-          saveBillingSettingsToLocalBackup(normalized);
+          saveBillingSettingsToLocalBackup(normalized, currentUser.workspaceId);
           setBillingSaveMessage("Billing and equipment settings from your local browser backup were saved to the database.");
         } catch (error) {
           handleError(error, "Could not save billing settings from the local browser backup.", "Save local billing settings");
@@ -421,7 +421,7 @@ function App() {
         : "No shared billing settings found yet. Ask the workshop Owner to configure them.");
     } catch (error) {
       handleError(error, "Could not load billing settings from backend.", "Load billing settings");
-      const localBackup = readBillingSettingsFromLocalBackup();
+      const localBackup = readBillingSettingsFromLocalBackup(currentUser.workspaceId);
       if (localBackup) {
         setBillingSettings(localBackup);
         setBillingSaveMessage("Backend billing settings are unavailable. Loaded your local browser backup.");
@@ -1344,10 +1344,10 @@ function App() {
       const saved = await api.saveBillingSettings(billingSettings);
       const normalized = normalizeBillingSettingsForUi((saved || billingSettings) as BillingSettings);
       setBillingSettings(normalized);
-      saveBillingSettingsToLocalBackup(normalized);
+      saveBillingSettingsToLocalBackup(normalized, currentUser.workspaceId);
       setBillingSaveMessage("Billing settings saved.");
     } catch (error) {
-      saveBillingSettingsToLocalBackup(billingSettings);
+      saveBillingSettingsToLocalBackup(billingSettings, currentUser.workspaceId);
       const message = handleError(error, "Could not save billing settings.", "Save billing settings");
       setBillingSaveMessage(`${message} Local browser backup was updated.`);
     } finally {

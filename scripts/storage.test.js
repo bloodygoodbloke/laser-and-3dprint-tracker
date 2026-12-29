@@ -26,13 +26,18 @@ test("local provider is the default and honours UPLOAD_PATH", async () => {
   await storage.delete("a1.png");
   assert.equal(await storage.get("a1.png"), null);
   await storage.delete("a1.png");
+
+  await storage.put("workspaces/a/files/x.png", Buffer.from("nested"));
+  assert.equal((await readAll((await storage.get("workspaces/a/files/x.png")).stream)).toString(), "nested");
+  assert.deepEqual(await storage.list(), ["workspaces/a/files/x.png"]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("local provider rejects path traversal names", async () => {
+test("local provider rejects unsafe and traversal names", async () => {
   const storage = createStorageService({ UPLOAD_PATH: os.tmpdir() });
   await assert.rejects(() => storage.get("../secret"), /Invalid storage file name/);
-  await assert.rejects(() => storage.put("sub/dir.png", Buffer.from("x")), /Invalid storage file name/);
+  await assert.rejects(() => storage.put("/absolute.png", Buffer.from("x")), /Invalid storage file name/);
+  await assert.rejects(() => storage.get("safe/../secret"), /Invalid storage file name/);
 });
 
 test("provider detection and validation", () => {

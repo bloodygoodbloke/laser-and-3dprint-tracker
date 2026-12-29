@@ -19,9 +19,11 @@ are complete.
 ## How it works
 
 - Sign-in is handled by Microsoft Entra (a separate MakerFlow email and password account at launch; Google, Apple and others are tracked in #35). The browser sends the token as `Authorization: Bearer <token>`; the backend verifies the signature, issuer and audience, then maps the user to a workspace.
-- Access is by invitation or approval. A first-time sign-in with no matching invite gets `403` until one exists. Add a row to the `Invite` table (email, workspaceId, role) to let someone in; it is consumed on their first sign-in.
+- Access is by invitation. An Owner creates a workspace-scoped, role-bound invitation and shares the one-time link shown in Admin. The recipient must sign in with the invited email and then accepts the expiring token explicitly; viewing the app or merely signing in never consumes an invitation.
+- Owners create invitations in **Admin > Workspace access**. Enter the intended email and role, select **Send invite**, then copy the one-time link and send it through a trusted channel. The recipient opens the link, signs in with that exact email and chooses **Accept** or **Decline**. A resend replaces the old token, and cancellation invalidates it immediately.
+- Invitation tokens are generated with 256 bits of randomness and only their SHA-256 digest is stored. They are single-use, expire after `INVITE_TTL_HOURS` (168 by default), and are invalidated on acceptance, decline, cancellation or resend. The same normalized email may hold independent invitations in different workspaces.
 - Emails in `SUPER_ADMIN_EMAILS` retain an explicit support flag, but that flag is not a workspace role and cannot bypass membership or permission checks. On first sign-in in a single-workspace deployment, configured super admins and emails in `OWNER_EMAILS` receive a one-time bootstrap Owner membership. After the identity exists, removing its membership is authoritative; the configuration does not recreate access.
-- The additive workspace migration backfills existing business records to the one existing workspace. The workspace ID is shown in **Billing**, but API, file and backup isolation is not yet enforced.
+- The additive workspace migration backfills existing business records to the initial workspace. Database API routes now enforce active-workspace ownership; file-byte ownership and complete backup/recovery isolation remain follow-up work.
 - **Admin > Workspace access** (Owner only) lists members and invitations for the selected workspace. You can invite by email, cancel an invite, change active roles and remove access.
 - The sign-in page shows only the MakerFlow logo; business name and logo are workspace settings and appear after sign-in. Signed-in users have a **Log out** button in the header.
 - If the Entra settings are missing the protected routes return `503` (fail closed). `AUTH_DISABLED=true` skips authentication and is ignored when `NODE_ENV=production`.
@@ -33,6 +35,8 @@ are complete.
 - **Owner** can change billing/business/equipment settings, read billing audit history, and use admin backup exports, restores, storage checks, CSV import and material seed. These checks are enforced by the API, including the legacy materials restore endpoint.
 - **Bambu ingestion and simulation writes are Owner-only.** The dashboard/status reads remain available to active workshop members while the integration is marked as coming soon.
 - **Workspace access management** requires the Owner role in the selected workspace. A server-configured super admin with Staff membership does not receive Owner permissions.
+- Invitation creation, resend, cancellation, acceptance and decline are rate-limited. Acceptance verifies the authenticated identity's normalized email and the token's workspace/role server-side. Invalid, expired, replayed, cancelled and email-mismatched tokens return the same generic invitation error.
+- Membership acceptance, role change and removal are recorded in `MembershipAudit`.
 - Removing or demoting the final `Owner` is rejected by the backend, so the workshop cannot be left without an Owner through user-access management.
 - Keep at least one Owner membership per workspace. Super-admin configuration does not replace the workspace-specific Owner role.
 - Users may hold multiple active memberships, but every tenant request must resolve one selected workspace server-side. Missing, foreign, removed or suspended membership context fails closed.
@@ -61,7 +65,7 @@ This section describes the intended migration, not an implemented security bound
 | `BambuDevice` | Workspace-owned device and its telemetry, inventory and maintenance data. |
 | `BambuMachineStatus`, `BambuEvent`, `BambuUsageLog`, `BambuFailureLog` | Belong to a device; their optional job reference, if present, must belong to the same workspace as the device. |
 | `BambuSpoolInventory`, `BambuMaintenancePrediction` | Belong to a device and its workspace. |
-| Uploaded files | Stored separately in local or Azure storage; `Job.filePath` is a reference, not an ownership check. File access and deletion must authorize the owning workspace, including legacy paths and any shared references. |
+| Uploaded files | Workspace-owned `FileAsset` metadata is the authorization source of truth. `Job.filePath` is an opaque `/uploads/<asset-id>.<ext>` reference; bytes use workspace-partitioned storage keys. Legacy referenced files retain their flat key behind migrated metadata. |
 | Backups, exports and reports | JSON backups currently contain business records and file references, not file contents or access records. Reports are derived from business data. All must be scoped to the authorized workspace, including reconciliation and legacy import/restore paths. |
 
 No background worker or scheduler is present in `backend/src`; any future or externally scheduled work must carry a workspace context. Device telemetry and MakerWorld integrations must also operate only on the authorized workspace's records. The current super-admin access listing includes global users, and requires separate isolation review.
@@ -82,9 +86,9 @@ Keep all existing primary IDs stable and globally unique; possession of an ID mu
 
 Other business names and email addresses have no schema-level uniqueness today; do not impose new global constraints on them. Enforce at most one billing setting per workspace only after reconciling existing duplicates.
 
-The current database still enforces the global `Job.jobNumber`, `BambuDevice.serial` and `Invite.email` indexes. Removing them in the additive migration would break existing Prisma unique lookups and device/invite upserts, and would allow duplicate legacy writes: SQLite treats nulls as distinct in composite unique indexes. Do not interpret the proposed keys above as already deployed.
+The coordinated ownership migration replaces the global `Job.jobNumber` and `BambuDevice.serial` indexes with workspace-scoped uniqueness. Invitations use `(workspaceId, email)`, and `BillingSetting` is unique by workspace. Trigger checks additionally reject null ownership and cross-workspace relationships.
 
-At the later coordinated cutover, stop all old writers and upgrade every lookup, allocator, import and upsert to use the verified workspace. Invitation acceptance must select an authorized intended workspace, not select or consume an arbitrary invite by email; normalize existing invite emails and resolve collisions before adding the new key. Reconcile all null owners and cross-workspace links, and enforce required ownership before replacing the three global indexes with unique indexes on `(workspaceId, jobNumber)`, `(workspaceId, serial)` and `(workspaceId, email)` respectively. Rebuild SQLite tables where needed to enforce `NOT NULL` and same-workspace foreign keys, preserving IDs, indexes and data. Create a unique `(workspaceId)` index for billing settings only after resolving duplicates. Test duplicate values in different workspaces and rejection within one workspace, including concurrent writes and imports, before enabling independent workspaces.
+The cutover migration stops on null-owned or cross-workspace records, creates workspace-scoped natural indexes, and installs triggers enforcing the same-workspace rules for future writes. Prisma ownership fields are required. File metadata/storage partitioning and recovery evidence are still separate #85/reliability work, so independent customer onboarding remains disabled.
 
 The initial additive migration deliberately leaves existing unique indexes unchanged so current application writers continue to work. This means job numbers and device serials remain globally unique for now; replace those constraints only in the later writer/isolation cutover.
 
@@ -138,6 +142,8 @@ The migration backfills records to the database's one existing workspace; it doe
 | `SUPER_ADMIN_EMAILS` | Super admin email(s) |
 | `OWNER_EMAILS` | Extra bootstrap owner emails |
 | `CORS_ORIGIN` | Allowed browser origins |
+| `APP_BASE_URL` | Public origin used in invitation links; defaults to the current request origin |
+| `INVITE_TTL_HOURS` | Invitation lifetime in hours, clamped between 1 and 720; defaults to 168 |
 
 ## Frontend settings
 
@@ -147,9 +153,9 @@ For local development, use the repository's `start-local.sh` launcher. It explic
 
 ## Uploads
 
-Files under `/uploads` require sign-in. Because plain links and `<img>` tags cannot send the token, job file previews, Open file and Download file fetch the file with the token and show it from a temporary in-memory URL (`frontend/src/JobFilePreview.tsx`). Do not link to `/uploads/...` directly from the UI.
+Files under `/uploads` require sign-in and an active membership in the asset's workspace. The raw route name is an opaque asset ID plus extension, never a storage filename. Guessed, missing and foreign-workspace asset IDs return 404. Because plain links and `<img>` tags cannot send the token, job file previews, Open file and Download file fetch the file with the token and show it from a temporary in-memory URL (`frontend/src/JobFilePreview.tsx`). Do not link to `/uploads/...` directly from the UI.
 
-Uploads are limited to 10 MB and the server accepts SVG, STL, PNG, JPG/JPEG, WebP and GIF files. The backend checks both the filename extension and file contents; the browser's `accept` attribute and the supplied MIME type are not trusted. SVG content is rejected if it contains scripts, event handlers, active embedded elements, or external references. SVG responses use `nosniff`, a restrictive sandbox Content Security Policy and attachment disposition; the UI previews SVG through an authenticated fetch rather than a direct same-origin link. Files remain in memory until validation succeeds, then are written under a generated UUID filename. Rejected files are never written to disk, and a file is removed if saving its job reference fails.
+Uploads are limited to 10 MB and the server accepts SVG, STL, PNG, JPG/JPEG, WebP and GIF files. The backend checks both the filename extension and file contents; the browser's `accept` attribute and the supplied MIME type are not trusted. SVG content is rejected if it contains scripts, event handlers, active embedded elements, or external references. SVG responses use `nosniff`, a restrictive sandbox Content Security Policy and attachment disposition; the UI previews SVG through an authenticated fetch rather than a direct same-origin link. Files remain in memory until validation succeeds, then are written below `workspaces/<workspaceId>/files/` with matching `FileAsset` ownership metadata, size and SHA-256 checksum. Replacements and job deletion clean up only the asset's active-workspace storage key.
 
 Focused checks cover accepted SVG/STL/image signatures, unsupported extensions, mismatched contents, unsafe SVG, empty files and the size limit. Run `npm run test:upload` from `backend/`.
 

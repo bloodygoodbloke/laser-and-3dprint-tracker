@@ -6,7 +6,7 @@ The current release is a **private alpha** for a small trusted group of invited 
 
 - Workspace creation, membership-aware selection and workspace-specific Owner/Staff checks are available.
 - Every active Owner and Staff member in a selected workspace shares its workflows.
-- Operational data and file/backup isolation between independently created workspaces is not complete.
+- Tenant-owned database records are workspace-scoped, but uploaded file and complete backup/recovery isolation is not yet complete.
 - This release does **not** yet guarantee private or isolated data between workshops. Do not invite people who should have a separate business data boundary.
 - The long-term multi-workshop design in `docs/architecture/` remains approved direction, not completed functionality.
 
@@ -41,7 +41,7 @@ Legacy data migration and `--post-backfill` verification must be run on a copy w
 ## Manual alpha-readiness checklist
 
 - Confirm the deployment has authentication configured and `AUTH_DISABLED` is not set in production.
-- Until the separate data/file isolation gate is complete, keep production to the single intended legacy workspace and do not create additional workspaces.
+- Until the separate file/backup isolation gate is complete, keep production to the single intended legacy workspace and do not create additional workspaces for independent customers.
 - Confirm the intended Owner/super-admin membership is present and one approved Owner remains after every access change.
 - Invite only intended email addresses; test that an uninvited identity receives `403`.
 - Sign in as Staff and confirm normal workshop workflows work while billing writes, audit, access management, backup, restore, seed and storage check are denied.

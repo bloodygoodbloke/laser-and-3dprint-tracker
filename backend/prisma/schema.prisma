@@ -8,72 +8,73 @@ datasource db {
 }
 
 model BillingSetting {
-  id                         String     @id @default(cuid())
-  businessName               String     @default("")
-  businessLogoUrl            String     @default("")
-  businessAddress            String     @default("")
-  businessEmail              String     @default("")
-  businessPhone              String     @default("")
-  businessWebsite            String     @default("")
-  adminBackgroundColor       String     @default("#0f172a")
-  adminTextColor             String     @default("#e2e8f0")
-  siteInputColor             String     @default("#111827")
-  siteAccentColor            String     @default("#22d3ee")
-  siteAccentTextColor        String     @default("#042f3a")
-  materialMarkupPercent      Float      @default(0)
-  materialMarkupAmount       Float      @default(0)
-  materialTypeMarkups        String     @default("{}")
-  electricityMarkupPercent   Float      @default(0)
-  electricityMarkupAmount    Float      @default(0)
-  labourMarkupPercent        Float      @default(0)
-  labourMarkupAmount         Float      @default(0)
-  overheadMarkupPercent      Float      @default(0)
-  overheadMarkupAmount       Float      @default(0)
-  electricityCostPerKwh      Float      @default(0.2)
-  depreciationCost           Float      @default(0)
-  depreciationHours          Float      @default(0)
-  depreciationMarkupPercent  Float      @default(0)
-  quoteRoundingIncrement     Float      @default(0)
-  labourRate                 Float      @default(20)
-  workshopHourlyRate         Float      @default(0)
-  minimumCharge              Float      @default(0)
-  setupFee                   Float      @default(0)
-  rushFeePercent             Float      @default(0)
-  wasteFactorPercent         Float      @default(0)
-  deliveryAmount             Float      @default(0)
-  vatPercent                 Float      @default(0)
-  depositPercent             Float      @default(0)
-  paymentTermsDays           Int        @default(0)
-  overheadPercent            Float      @default(0.15)
-  machineElectricitySettings String     @default("{}")
-  workspaceId                String?
-  workspace                  Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  createdAt                  DateTime   @default(now())
-  updatedAt                  DateTime   @updatedAt
+  id                         String    @id @default(cuid())
+  businessName               String    @default("")
+  businessLogoUrl            String    @default("")
+  businessAddress            String    @default("")
+  businessEmail              String    @default("")
+  businessPhone              String    @default("")
+  businessWebsite            String    @default("")
+  adminBackgroundColor       String    @default("#0f172a")
+  adminTextColor             String    @default("#e2e8f0")
+  siteInputColor             String    @default("#111827")
+  siteAccentColor            String    @default("#22d3ee")
+  siteAccentTextColor        String    @default("#042f3a")
+  materialMarkupPercent      Float     @default(0)
+  materialMarkupAmount       Float     @default(0)
+  materialTypeMarkups        String    @default("{}")
+  electricityMarkupPercent   Float     @default(0)
+  electricityMarkupAmount    Float     @default(0)
+  labourMarkupPercent        Float     @default(0)
+  labourMarkupAmount         Float     @default(0)
+  overheadMarkupPercent      Float     @default(0)
+  overheadMarkupAmount       Float     @default(0)
+  electricityCostPerKwh      Float     @default(0.2)
+  depreciationCost           Float     @default(0)
+  depreciationHours          Float     @default(0)
+  depreciationMarkupPercent  Float     @default(0)
+  quoteRoundingIncrement     Float     @default(0)
+  labourRate                 Float     @default(20)
+  workshopHourlyRate         Float     @default(0)
+  minimumCharge              Float     @default(0)
+  setupFee                   Float     @default(0)
+  rushFeePercent             Float     @default(0)
+  wasteFactorPercent         Float     @default(0)
+  deliveryAmount             Float     @default(0)
+  vatPercent                 Float     @default(0)
+  depositPercent             Float     @default(0)
+  paymentTermsDays           Int       @default(0)
+  overheadPercent            Float     @default(0.15)
+  machineElectricitySettings String    @default("{}")
+  workspaceId                String
+  workspace                  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
 
+  @@unique([workspaceId])
   @@index([workspaceId])
 }
 
 model Customer {
-  id          String     @id @default(cuid())
+  id          String    @id @default(cuid())
   name        String
-  companyName String     @default("")
+  companyName String    @default("")
   archivedAt  DateTime?
-  address     String     @default("")
-  email       String     @default("")
-  phone       String     @default("")
-  notes       String     @default("")
-  workspaceId String?
-  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  address     String    @default("")
+  email       String    @default("")
+  phone       String    @default("")
+  notes       String    @default("")
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([workspaceId])
 }
 
 model Job {
   id                    String               @id @default(cuid())
-  jobNumber             String               @unique @default("")
+  jobNumber             String               @default("")
   name                  String
   customer              String?
   customerId            String?
@@ -106,8 +107,8 @@ model Job {
   paymentStatus         String               @default("Unpaid")
   depositPaidAmount     Float                @default(0)
   status                String               @default("Pending")
-  workspaceId           String?
-  workspace             Workspace?           @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId           String
+  workspace             Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
   materials             JobMaterial[]
@@ -116,7 +117,9 @@ model Job {
   bambuEvents           BambuEvent[]
   bambuUsageLogs        BambuUsageLog[]
   bambuFailureLogs      BambuFailureLog[]
+  fileAsset             FileAsset?
 
+  @@unique([workspaceId, jobNumber])
   @@index([workspaceId])
   @@index([customerId])
 }
@@ -132,8 +135,8 @@ model Material {
   reorderThreshold Float
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
-  workspaceId      String?
-  workspace        Workspace?    @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId      String
+  workspace        Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   jobs             JobMaterial[]
 
   @@index([workspaceId])
@@ -146,8 +149,8 @@ model Supplier {
   contactEmail String             @default("")
   contactPhone String             @default("")
   notes        String             @default("")
-  workspaceId  String?
-  workspace    Workspace?         @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId  String
+  workspace    Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
   purchases    MaterialPurchase[]
@@ -158,12 +161,12 @@ model Supplier {
 model BambuDevice {
   id                     String                       @id @default(cuid())
   name                   String
-  serial                 String                       @unique
+  serial                 String
   ipAddress              String                       @default("")
   isOnline               Boolean                      @default(false)
   lastSeenAt             DateTime?
-  workspaceId            String?
-  workspace              Workspace?                   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId            String
+  workspace              Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   createdAt              DateTime                     @default(now())
   updatedAt              DateTime                     @updatedAt
   statuses               BambuMachineStatus[]
@@ -173,6 +176,7 @@ model BambuDevice {
   maintenancePredictions BambuMaintenancePrediction[]
   failureLogs            BambuFailureLog[]
 
+  @@unique([workspaceId, serial])
   @@index([workspaceId])
 }
 
@@ -189,8 +193,8 @@ model BambuMachineStatus {
   amsSummary   String      @default("[]")
   errorCode    String      @default("")
   errorMessage String      @default("")
-  workspaceId  String?
-  workspace    Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId  String
+  workspace    Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   reportedAt   DateTime    @default(now())
 
   @@index([deviceId, reportedAt])
@@ -205,8 +209,8 @@ model BambuEvent {
   job         Job?        @relation(fields: [jobId], references: [id])
   eventType   String
   payload     String      @default("{}")
-  workspaceId String?
-  workspace   Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId String
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   createdAt   DateTime    @default(now())
 
   @@index([deviceId, createdAt])
@@ -221,8 +225,8 @@ model BambuSpoolInventory {
   materialName   String      @default("")
   color          String      @default("")
   remainingGrams Float       @default(0)
-  workspaceId    String?
-  workspace      Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId    String
+  workspace      Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   updatedAt      DateTime    @updatedAt
 
   @@unique([deviceId, slotName])
@@ -238,8 +242,8 @@ model BambuUsageLog {
   runtimeMinutes Float       @default(0)
   materialGrams  Float       @default(0)
   source         String      @default("event")
-  workspaceId    String?
-  workspace      Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId    String
+  workspace      Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   createdAt      DateTime    @default(now())
 
   @@index([deviceId, createdAt])
@@ -255,8 +259,8 @@ model BambuMaintenancePrediction {
   intervalHours     Float       @default(0)
   predictedDueHours Float       @default(0)
   riskLevel         String      @default("Normal")
-  workspaceId       String?
-  workspace         Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId       String
+  workspace         Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   updatedAt         DateTime    @updatedAt
 
   @@unique([deviceId, component])
@@ -275,96 +279,96 @@ model BambuFailureLog {
   isResolved  Boolean     @default(false)
   createdAt   DateTime    @default(now())
   resolvedAt  DateTime?
-  workspaceId String?
-  workspace   Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workspaceId String
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([deviceId, createdAt])
   @@index([workspaceId])
 }
 
 model MaterialPurchase {
-  id           String     @id @default(cuid())
+  id           String    @id @default(cuid())
   supplierId   String
   materialName String
-  quantityKg   Float      @default(0)
-  totalCost    Float      @default(0)
-  purchasedAt  DateTime   @default(now())
-  notes        String     @default("")
-  createdAt    DateTime   @default(now())
-  workspaceId  String?
-  workspace    Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  supplier     Supplier   @relation(fields: [supplierId], references: [id])
+  quantityKg   Float     @default(0)
+  totalCost    Float     @default(0)
+  purchasedAt  DateTime  @default(now())
+  notes        String    @default("")
+  createdAt    DateTime  @default(now())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  supplier     Supplier  @relation(fields: [supplierId], references: [id])
 
   @@index([workspaceId])
 }
 
 model JobMaterial {
-  id            String     @id @default(cuid())
+  id            String    @id @default(cuid())
   jobId         String
   materialId    String
-  usageQuantity Float      @default(0)
-  usageUnit     String     @default("g")
-  usageUnitCost Float      @default(0)
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
-  workspaceId   String?
-  workspace     Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  job           Job        @relation(fields: [jobId], references: [id])
-  material      Material   @relation(fields: [materialId], references: [id])
+  usageQuantity Float     @default(0)
+  usageUnit     String    @default("g")
+  usageUnitCost Float     @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  job           Job       @relation(fields: [jobId], references: [id])
+  material      Material  @relation(fields: [materialId], references: [id])
 
   @@index([workspaceId])
 }
 
 model JobCost {
-  id              String     @id @default(cuid())
-  jobId           String     @unique
+  id              String    @id @default(cuid())
+  jobId           String    @unique
   materialCost    Float
   electricityCost Float
   labourCost      Float
   overheadCost    Float
   totalCost       Float
-  customerCharge  Float      @default(0)
-  createdAt       DateTime   @default(now())
-  workspaceId     String?
-  workspace       Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  job             Job        @relation(fields: [jobId], references: [id])
+  customerCharge  Float     @default(0)
+  createdAt       DateTime  @default(now())
+  workspaceId     String
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  job             Job       @relation(fields: [jobId], references: [id])
 
   @@index([workspaceId])
 }
 
 model BillingAuditLog {
-  id           String     @id @default(cuid())
+  id           String    @id @default(cuid())
   entityType   String
-  entityId     String     @default("")
+  entityId     String    @default("")
   action       String
-  fieldChanges String     @default("[]")
-  summary      String     @default("")
-  createdAt    DateTime   @default(now())
-  workspaceId  String?
-  workspace    Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  fieldChanges String    @default("[]")
+  summary      String    @default("")
+  createdAt    DateTime  @default(now())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([entityType, createdAt])
   @@index([workspaceId])
 }
 
 model EstimateTemplate {
-  id                     String     @id @default(cuid())
+  id                     String    @id @default(cuid())
   name                   String
-  sourceUrl              String     @default("")
+  sourceUrl              String    @default("")
   machineType            String
-  machineRunTimeMinutes  Int        @default(0)
-  setupTimeMinutes       Int        @default(0)
-  postProcessingMinutes  Int        @default(0)
-  labourTimeMinutes      Int        @default(0)
-  suggestedMaterialGrams Float      @default(0)
-  notes                  String     @default("")
-  lastEstimatedBaseCost  Float      @default(0)
-  lastEstimatedCharge    Float      @default(0)
+  machineRunTimeMinutes  Int       @default(0)
+  setupTimeMinutes       Int       @default(0)
+  postProcessingMinutes  Int       @default(0)
+  labourTimeMinutes      Int       @default(0)
+  suggestedMaterialGrams Float     @default(0)
+  notes                  String    @default("")
+  lastEstimatedBaseCost  Float     @default(0)
+  lastEstimatedCharge    Float     @default(0)
   lastUsedAt             DateTime?
-  createdAt              DateTime   @default(now())
-  updatedAt              DateTime   @updatedAt
-  workspaceId            String?
-  workspace              Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  workspaceId            String
+  workspace              Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([name])
   @@index([updatedAt])
@@ -394,6 +398,8 @@ model Workspace {
   jobCosts                    JobCost[]
   billingAuditLogs            BillingAuditLog[]
   estimateTemplates           EstimateTemplate[]
+  membershipAudits            MembershipAudit[]
+  fileAssets                  FileAsset[]
 }
 
 model User {
@@ -420,10 +426,58 @@ model Membership {
 }
 
 model Invite {
-  id          String    @id @default(cuid())
-  email       String    @unique
-  workspaceId String
-  role        String    @default("Staff")
-  createdAt   DateTime  @default(now())
-  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  id              String    @id @default(cuid())
+  email           String
+  workspaceId     String
+  role            String    @default("Staff")
+  status          String    @default("Pending")
+  tokenHash       String?
+  expiresAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  lastSentAt      DateTime?
+  acceptedAt      DateTime?
+  cancelledAt     DateTime?
+  declinedAt      DateTime?
+  invitedByUserId String?
+  workspace       Workspace @relation(fields: [workspaceId], references: [id])
+
+  @@unique([workspaceId, email])
+  @@unique([tokenHash])
+  @@index([workspaceId, status, expiresAt])
+}
+
+model MembershipAudit {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  actorUserId  String
+  targetUserId String
+  action       String
+  beforeRole   String?
+  afterRole    String?
+  detail       String    @default("")
+  createdAt    DateTime  @default(now())
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([targetUserId, createdAt])
+}
+
+model FileAsset {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  jobId        String    @unique
+  storageKey   String
+  originalName String
+  contentType  String
+  sizeBytes    Int?
+  checksum     String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  job          Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([storageKey])
 }

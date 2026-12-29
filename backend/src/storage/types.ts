@@ -18,11 +18,20 @@ export interface StorageService {
   list(): Promise<string[]>;
 }
 
-// Stored names are generated as <uuid>.<ext>; anything else (paths, traversal) is rejected.
-const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+// Hierarchical storage keys use safe path segments; traversal and absolute paths are rejected.
+const SAFE_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9._-])?$/;
 
 export const assertSafeStorageName = (name: string) => {
-  if (!SAFE_NAME.test(name) || name.includes("..")) throw new Error(`Invalid storage file name: ${name}`);
+  const segments = name.split("/");
+  if (
+    !SAFE_NAME.test(name)
+    || name.startsWith("/")
+    || name.includes("\\")
+    || name.includes("..")
+    || segments.some((segment) => !segment || segment === "." || segment === "..")
+  ) {
+    throw new Error(`Invalid storage file name: ${name}`);
+  }
 };
 
 export const storageLog = (message: string, details?: Record<string, unknown>) => {

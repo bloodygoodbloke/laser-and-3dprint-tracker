@@ -11,7 +11,10 @@ router.get("/", async (req, res) => {
   const entityType = String(req.query.entityType || "").trim();
 
   const logs = await prisma.billingAuditLog.findMany({
-    where: entityType ? { entityType } : undefined,
+    where: {
+      workspaceId: req.auth!.workspaceId,
+      ...(entityType ? { entityType } : {}),
+    },
     orderBy: { createdAt: "desc" },
     take: limit,
   });

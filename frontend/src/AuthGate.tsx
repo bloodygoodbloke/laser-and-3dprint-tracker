@@ -7,6 +7,7 @@ type Stage =
   | { name: "signedOut"; message?: string }
   | { name: "pending"; email: string; canCreateWorkspace: boolean }
   | { name: "selectWorkspace"; workspaces: Array<{ id: string; name: string; role: string }> }
+  | { name: "invitation"; email: string; token: string }
   | { name: "ready"; user: CurrentUser };
 
 function Shell({ children }: { children: ReactNode }) {
@@ -32,9 +33,20 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       try {
         installAuthFetch();
         const account = await getSignedInAccount();
+        const invitationFromUrl = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("invite");
+        if (invitationFromUrl) window.sessionStorage.setItem("makerflow.invitationToken", invitationFromUrl);
+        const inviteToken = invitationFromUrl || window.sessionStorage.getItem("makerflow.invitationToken");
         if (isEntraConfigured && !account) {
           if (!cancelled) setStage({ name: "signedOut" });
           return;
+        }
+
+        if (inviteToken) {
+          return setStage({
+            name: "invitation",
+            email: account?.username ?? "",
+            token: inviteToken,
+          });
         }
 
         const res = await fetch("/api/me");
@@ -134,6 +146,49 @@ export default function AuthGate({ children }: { children: ReactNode }) {
             {workspaceMessage ? <p className="mt-3 text-sm text-rose-300" role="alert">{workspaceMessage}</p> : null}
           </form>
         ) : null}
+      </Shell>
+    );
+  }
+
+  if (stage.name === "invitation") {
+    const finishInvitation = async (action: "accept" | "decline") => {
+      setWorkspaceMessage("");
+      try {
+        const response = await fetch(`/api/access/invites/${action}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: stage.token }),
+        });
+        const body = response.status === 204 ? {} : await response.json();
+        if (!response.ok) {
+          setWorkspaceMessage(body.error || "Could not update invitation.");
+          return;
+        }
+        if (body.workspaceId) setActiveWorkspaceId(body.workspaceId);
+        const nextUrl = new URL(window.location.href);
+        nextUrl.hash = "";
+        window.history.replaceState({}, "", nextUrl);
+        window.sessionStorage.removeItem("makerflow.invitationToken");
+        window.location.reload();
+      } catch {
+        setWorkspaceMessage("Could not reach the server. Try again.");
+      }
+    };
+    return (
+      <Shell>
+        <h1 className="text-xl font-semibold text-white">Workspace invitation</h1>
+        <p className="mt-2 text-sm text-slate-400">
+          {stage.email || "This signed-in account"} can accept or decline this one-time invitation.
+        </p>
+        <div className="mt-6 grid grid-cols-2 gap-3">
+          <button type="button" onClick={() => void finishInvitation("decline")} className="rounded-full border border-slate-700 px-4 py-3 text-sm text-slate-200">
+            Decline
+          </button>
+          <button type="button" onClick={() => void finishInvitation("accept")} className="rounded-full bg-cyan-600 px-4 py-3 text-sm font-semibold text-white">
+            Accept
+          </button>
+        </div>
+        {workspaceMessage ? <p className="mt-3 text-sm text-rose-300" role="alert">{workspaceMessage}</p> : null}
       </Shell>
     );
   }

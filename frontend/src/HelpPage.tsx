@@ -66,6 +66,7 @@ const COMMON_TASKS: { label: string; target: string; requestType?: HelpRequestTy
   { label: "Convert Quote to Job", target: "help-quote-workflow" },
   { label: "Create an Invoice", target: "help-invoices-backup" },
   { label: "Backup Data", target: "help-invoices-backup" },
+  { label: "Invite a Team Member", target: "help-workspaces-invites" },
   { label: "Customise Branding", target: "help-theme" },
   { label: "View Reports", target: "help-reporting" },
   { label: "Raise a Bug", target: FORM_ID, requestType: "Bug" },
@@ -79,6 +80,7 @@ const SECTION_IDS = [
   "help-equipment-billing",
   "help-theme",
   "help-business-customers",
+  "help-workspaces-invites",
   "help-invoices-backup",
   "help-reporting",
   "help-model-imports",
@@ -208,9 +210,9 @@ export default function HelpPage({ versionInfo, versionError }: HelpPageProps) {
       </header>
 
       <div className="rounded-2xl border border-amber-700/50 bg-amber-950/20 p-4 sm:p-5">
-        <h3 className="text-lg font-semibold text-amber-200">Private alpha: one shared workshop</h3>
+        <h3 className="text-lg font-semibold text-amber-200">Private alpha: workspace access</h3>
         <p className="mt-2 text-sm text-amber-100/90">
-          This alpha is for a small invited group. Every active participant shares the same jobs, customers, materials, settings and uploaded files. It does not provide separate private workshops or tenant isolation.
+          This alpha supports workspace invitations, member roles and workspace-scoped application records. Everyone in the selected workspace shares its workflows. File and complete backup/recovery isolation is still in progress, so do not use separate workspaces for sensitive data that requires a guaranteed privacy boundary.
         </p>
       </div>
 
@@ -302,6 +304,7 @@ export default function HelpPage({ versionInfo, versionError }: HelpPageProps) {
               <li>Optional pricing and production details and saved estimates are available on the form.</li>
               <li>Open <strong>Edit job</strong> for the full set of production, payment, QA, rework and failure fields.</li>
               <li>Save job edits first, then use the job card’s cost button to refresh the estimate.</li>
+              <li>Job uploads are attached to the selected workspace. A preview/download link only works while the viewer is signed in with access to that workspace; do not treat the link as a public share link.</li>
             </ul>
           </div>
         </Accordion>
@@ -376,6 +379,45 @@ export default function HelpPage({ versionInfo, versionError }: HelpPageProps) {
             <li>MakerFlow branding stays separate: the MakerFlow logo at the top-left returns to the Dashboard, while your business name and logo stay at the top-right. Clicking your business logo opens Billing.</li>
             <li>Manage customer records in <strong>Customers</strong> and reuse those details in invoices.</li>
           </ul>
+        </Accordion>
+
+        <Accordion id="help-workspaces-invites" title="Workspace Invitations and Team Access" open={openIds.has("help-workspaces-invites")} onToggle={handleToggle}>
+          <div>
+            <h4 className="font-semibold text-white">Before you invite someone</h4>
+            <ul className="mt-1 list-disc space-y-1 pl-5">
+              <li>You must be an <strong>Owner</strong> of the selected workspace.</li>
+              <li>The recipient needs a MakerFlow sign-in account using the email address you invite.</li>
+              <li>Choose <strong>Staff</strong> for normal workshop work, or <strong>Owner</strong> for workspace settings, access and administrative tools.</li>
+              <li>Invitation links are single-use and expire. Do not share a link with anyone else.</li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="font-semibold text-white">Send an invitation</h4>
+            <ol className="mt-1 list-decimal space-y-1 pl-5">
+              <li>Open <strong>Admin &gt; Workspace access</strong>.</li>
+              <li>Enter the recipient’s email, choose their role, then select <strong>Send invite</strong>.</li>
+              <li>Copy the invitation link shown below the form and send it to that person through a trusted channel.</li>
+              <li>The recipient opens the link, signs in with the invited email, then explicitly chooses <strong>Accept</strong> or <strong>Decline</strong>.</li>
+            </ol>
+          </div>
+          <div>
+            <h4 className="font-semibold text-white">Manage invitations and members</h4>
+            <ul className="mt-1 list-disc space-y-1 pl-5">
+              <li>Use <strong>Resend</strong> to replace an invitation with a new link and expiry; the previous link stops working.</li>
+              <li>Use <strong>Cancel</strong> to invalidate an invitation before it is accepted.</li>
+              <li>Use the member controls to change an active member between Staff and Owner, or to remove their access.</li>
+              <li>MakerFlow will not remove or demote the final Owner of a workspace.</li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="font-semibold text-white">If an invitation does not work</h4>
+            <ul className="mt-1 list-disc space-y-1 pl-5">
+              <li>Confirm the recipient signed in with the exact invited email.</li>
+              <li>Check that the link has not expired, been accepted, declined, cancelled or replaced by a resend.</li>
+              <li>Ask the Owner to resend it. Never manually edit an invitation link.</li>
+              <li>After acceptance, the member selects the workspace if they belong to more than one.</li>
+            </ul>
+          </div>
         </Accordion>
 
         <Accordion id="help-invoices-backup" title="Invoices and Backup" open={openIds.has("help-invoices-backup")} onToggle={handleToggle}>

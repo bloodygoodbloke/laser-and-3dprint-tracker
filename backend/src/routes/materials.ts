@@ -5,8 +5,11 @@ import { PERMISSIONS } from "../permissions.js";
 
 const router = Router();
 
-router.get("/", async (_req, res) => {
-  const materials = await prisma.material.findMany({ include: { jobs: true } });
+router.get("/", async (req, res) => {
+  const materials = await prisma.material.findMany({
+    where: { workspaceId: req.auth!.workspaceId },
+    include: { jobs: { where: { workspaceId: req.auth!.workspaceId } } },
+  });
   res.json(materials);
 });
 
@@ -49,7 +52,7 @@ router.post("/import-csv", requirePermission(PERMISSIONS.BACKUPS_MANAGE), async 
     const reorderThreshold = Number(rawMaterial?.reorderThreshold || 0);
 
     const existing = await prisma.material.findFirst({
-      where: { name, type, unit, color },
+      where: { workspaceId: req.auth!.workspaceId, name, type, unit, color },
     });
 
     if (existing) {
@@ -81,9 +84,9 @@ router.post("/import-csv", requirePermission(PERMISSIONS.BACKUPS_MANAGE), async 
 
 router.get("/:id", async (req, res) => {
   const { id } = req.params;
-  const material = await prisma.material.findUnique({
-    where: { id },
-    include: { jobs: true },
+  const material = await prisma.material.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId },
+    include: { jobs: { where: { workspaceId: req.auth!.workspaceId } } },
   });
 
   if (!material) {
@@ -98,8 +101,10 @@ router.put("/:id", async (req, res) => {
   const { name, type, unit, color, costPerUnit, stockLevel, reorderThreshold } = req.body;
 
   try {
+    const existing = await prisma.material.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });
+    if (!existing) return res.status(404).json({ error: "Material not found" });
     const material = await prisma.material.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         name,
         type,
@@ -122,7 +127,9 @@ router.delete("/:id", async (req, res) => {
   const { id } = req.params;
 
   try {
-    await prisma.material.delete({ where: { id } });
+    const existing = await prisma.material.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });
+    if (!existing) return res.status(404).json({ error: "Material not found" });
+    await prisma.material.delete({ where: { id: existing.id } });
     res.status(204).send();
   } catch (error) {
     res.status(404).json({ error: "Material not found" });
@@ -132,8 +139,15 @@ router.delete("/:id", async (req, res) => {
 router.post("/backup", requirePermission(PERMISSIONS.BACKUPS_MANAGE), async (req, res) => {
   const { jobs = [], materials = [] } = req.body || {};
 
-  await prisma.job.deleteMany();
-  await prisma.material.deleteMany();
+  const workspaceId = req.auth!.workspaceId;
+  await prisma.jobMaterial.deleteMany({ where: { workspaceId } });
+  await prisma.jobCost.deleteMany({ where: { workspaceId } });
+  await prisma.bambuMachineStatus.updateMany({ where: { workspaceId, jobId: { not: null } }, data: { jobId: null } });
+  await prisma.bambuEvent.updateMany({ where: { workspaceId, jobId: { not: null } }, data: { jobId: null } });
+  await prisma.bambuUsageLog.updateMany({ where: { workspaceId, jobId: { not: null } }, data: { jobId: null } });
+  await prisma.bambuFailureLog.updateMany({ where: { workspaceId, jobId: { not: null } }, data: { jobId: null } });
+  await prisma.job.deleteMany({ where: { workspaceId } });
+  await prisma.material.deleteMany({ where: { workspaceId } });
 
   for (const material of materials) {
     await prisma.material.create({
@@ -180,12 +194,23 @@ router.post("/seed", requirePermission(PERMISSIONS.BACKUPS_MANAGE), async (req, 
     { name: "PETG", type: "Filament", unit: "g", color: "Black", costPerUnit: 0.03, stockLevel: 1000, reorderThreshold: 200 },
   ];
 
-  await prisma.material.deleteMany();
-  const created = await Promise.all(starterMaterials.map((material) => prisma.material.create({
-    data: { ...material, workspaceId: req.auth!.workspaceId },
-  })));
+  let createdCount = 0;
+  for (const material of starterMaterials) {
+    const existing = await prisma.material.findFirst({
+      where: {
+        workspaceId: req.auth!.workspaceId,
+        name: material.name,
+        type: material.type,
+        unit: material.unit,
+        color: material.color,
+      },
+    });
+    if (existing) continue;
+    await prisma.material.create({ data: { ...material, workspaceId: req.auth!.workspaceId } });
+    createdCount += 1;
+  }
 
-  res.json({ created: created.length });
+  res.json({ created: createdCount });
 });
 
 export default router;

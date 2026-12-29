@@ -18,7 +18,11 @@ export interface TokenClaims {
 }
 
 export type TokenVerifier = (token: string) => Promise<TokenClaims>;
-export type MemberResolver = (claims: TokenClaims, workspaceSelector?: string) => Promise<AuthContext | null>;
+export type MemberResolver = (
+  claims: TokenClaims,
+  workspaceSelector?: string,
+  identityIntent?: "member" | "invite",
+) => Promise<AuthContext | null>;
 
 export class WorkspaceSelectionRequiredError extends Error {
   constructor(public readonly workspaces: Array<{ id: string; name: string; role: string }>) {
@@ -69,7 +73,12 @@ export const createAuthMiddleware = ({ verify, resolveMember, publicPaths = [] }
 
     try {
       const selector = String(req.header("X-Workspace-Id") ?? "").trim() || undefined;
-      const context = await resolveMember(claims, selector);
+      const path = req.path.replace(/\/+$/, "");
+      const isInviteAction = req.method === "POST" && (
+        path === "/access/invites/accept"
+        || path === "/access/invites/decline"
+      );
+      const context = await resolveMember(claims, selector, isInviteAction ? "invite" : "member");
       if (!context) {
         if (selector) {
           return res.status(403).json({
@@ -79,7 +88,7 @@ export const createAuthMiddleware = ({ verify, resolveMember, publicPaths = [] }
         }
         return res.status(403).json({ error: "Your account is awaiting approval or an invitation." });
       }
-      if (context.role !== "Owner" && context.role !== "Staff") {
+      if (context.role !== "Owner" && context.role !== "Staff" && context.role !== "Invitee") {
         return res.status(403).json({ error: "A valid workspace role is required." });
       }
       req.auth = context;

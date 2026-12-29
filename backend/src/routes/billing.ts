@@ -36,9 +36,12 @@ const toAuditChanges = (beforeValue: Record<string, any> | null, afterValue: Rec
     .filter((entry) => entry.before !== entry.after);
 };
 
-router.get("/", async (_req, res) => {
+router.get("/", async (req, res) => {
   try {
-    const settings = await prisma.billingSetting.findMany();
+    const settings = await prisma.billingSetting.findMany({
+      where: { workspaceId: req.auth!.workspaceId },
+      take: 1,
+    });
     const setting = settings[0];
 
     if (!setting) {
@@ -68,7 +71,10 @@ router.get("/", async (_req, res) => {
 router.post("/", requirePermission(PERMISSIONS.SETTINGS_MANAGE), async (req, res) => {
   try {
     const payload = req.body || {};
-    const existing = await prisma.billingSetting.findMany();
+    const existing = await prisma.billingSetting.findMany({
+      where: { workspaceId: req.auth!.workspaceId },
+      take: 1,
+    });
     const { id: _id, workspaceId: _workspaceId, createdAt: _createdAt, updatedAt: _updatedAt, ...safePayload } = payload;
 
     const normalizedPayload = {

@@ -118,7 +118,7 @@ test("privileged routes enforce effective membership roles", async (t) => {
   else process.env.OWNER_EMAILS = previousOwnerEmails;
 
   const workspace = await prisma.workspace.create({ data: { name: "Test workshop" } });
-  await prisma.material.create({ data: { name: "Keep", type: "Filament", unit: "g", costPerUnit: 1, stockLevel: 1, reorderThreshold: 0 } });
+  await prisma.material.create({ data: { workspaceId: workspace.id, name: "Keep", type: "Filament", unit: "g", costPerUnit: 1, stockLevel: 1, reorderThreshold: 0 } });
 
   const roles = {
     owner: { role: "Owner", isSuperAdmin: false },
@@ -230,7 +230,7 @@ test("privileged routes enforce effective membership roles", async (t) => {
   const backup = await exported.json();
   assert.equal((await request("POST", "/api/admin/backup/full", "owner", backup)).status, 200);
   assert.equal((await prisma.material.findFirst({ where: { name: "Keep" } })).name, "Keep");
-  assert.equal(await prisma.material.count({ where: { workspaceId: null } }), 0);
-  assert.equal(await prisma.job.count({ where: { workspaceId: null } }), 0);
+  assert.equal(await prisma.material.count({ where: { workspaceId: workspace.id } }), 1);
+  assert.equal(await prisma.job.count({ where: { workspaceId: workspace.id } }), 0);
   assert.equal((await request("POST", "/api/materials/import-csv", "owner", { materials: [] })).status, 200);
 });

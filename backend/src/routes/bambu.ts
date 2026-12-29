@@ -6,10 +6,10 @@ import { PERMISSIONS } from "../permissions.js";
 const router = Router();
 const DASHBOARD_CACHE_TTL_MS = 10000;
 
-let dashboardCache: { expiresAt: number; payload: unknown } | null = null;
+const dashboardCache = new Map<string, { expiresAt: number; payload: unknown }>();
 
-const invalidateDashboardCache = () => {
-  dashboardCache = null;
+const invalidateDashboardCache = (workspaceId: string) => {
+  dashboardCache.delete(workspaceId);
 };
 
 const MAINTENANCE_COMPONENT_INTERVALS: Array<{ component: string; intervalHours: number }> = [
@@ -33,16 +33,22 @@ const toDate = (value: unknown) => {
   return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
 };
 
-const resolveJobByPayload = async (payload: Record<string, unknown>) => {
+const resolveJobByPayload = async (payload: Record<string, unknown>, workspaceId: string) => {
   const jobId = String(payload.jobId || "").trim();
   const jobNumber = String(payload.jobNumber || "").trim();
 
   if (jobId) {
-    return prisma.job.findUnique({ where: { id: jobId }, include: { materials: true } });
+    return prisma.job.findFirst({
+      where: { id: jobId, workspaceId },
+      include: { materials: { where: { workspaceId } } },
+    });
   }
 
   if (jobNumber) {
-    return prisma.job.findUnique({ where: { jobNumber }, include: { materials: true } });
+    return prisma.job.findFirst({
+      where: { jobNumber, workspaceId },
+      include: { materials: { where: { workspaceId } } },
+    });
   }
 
   return null;
@@ -54,17 +60,17 @@ const upsertDevice = async (payload: Record<string, unknown>, workspaceId: strin
   const name = String(payload.name || serial).trim() || serial;
   const ipAddress = String(payload.ipAddress || "").trim();
 
-  return prisma.bambuDevice.upsert({
-    where: { serial },
-    create: {
+  const existing = await prisma.bambuDevice.findFirst({ where: { serial, workspaceId } });
+  if (existing) {
+    return prisma.bambuDevice.update({
+      where: { id: existing.id },
+      data: { name, ipAddress, isOnline: true, lastSeenAt: new Date() },
+    });
+  }
+  return prisma.bambuDevice.create({
+    data: {
       workspaceId,
       serial,
-      name,
-      ipAddress,
-      isOnline: true,
-      lastSeenAt: new Date(),
-    },
-    update: {
       name,
       ipAddress,
       isOnline: true,
@@ -76,12 +82,13 @@ const upsertDevice = async (payload: Record<string, unknown>, workspaceId: strin
 const updateMaintenancePredictions = async (deviceId: string, workspaceId: string) => {
   const [usage, recentErrors] = await Promise.all([
     prisma.bambuUsageLog.aggregate({
-      where: { deviceId },
+      where: { deviceId, workspaceId },
       _sum: { runtimeMinutes: true },
     }),
     prisma.bambuFailureLog.count({
       where: {
         deviceId,
+        workspaceId,
         createdAt: {
           gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
         },
@@ -119,7 +126,7 @@ const updateMaintenancePredictions = async (deviceId: string, workspaceId: strin
   }
 };
 
-const updateJobStatusByEvent = async (jobId: string | null, eventType: string) => {
+const updateJobStatusByEvent = async (jobId: string | null, eventType: string, workspaceId: string) => {
   if (!jobId) return;
 
   const normalized = eventType.toUpperCase();
@@ -132,13 +139,15 @@ const updateJobStatusByEvent = async (jobId: string | null, eventType: string) =
 
   if (!nextStatus) return;
 
+  const job = await prisma.job.findFirst({ where: { id: jobId, workspaceId }, select: { id: true } });
+  if (!job) return;
   await prisma.job.update({
-    where: { id: jobId },
+    where: { id: job.id },
     data: { status: nextStatus },
   });
 };
 
-const applySpoolAdjustments = async (deviceId: string, adjustments: unknown) => {
+const applySpoolAdjustments = async (deviceId: string, adjustments: unknown, workspaceId: string) => {
   const list = Array.isArray(adjustments) ? adjustments : [];
 
   for (const raw of list) {
@@ -147,7 +156,7 @@ const applySpoolAdjustments = async (deviceId: string, adjustments: unknown) => 
     const gramsUsed = Number((raw as Record<string, unknown>)?.gramsUsed || 0);
 
     const existing = await prisma.bambuSpoolInventory.findUnique({
-      where: { deviceId_slotName: { deviceId, slotName } },
+      where: { deviceId_slotName: { deviceId, slotName }, workspaceId } as any,
     });
 
     if (!existing) continue;
@@ -161,10 +170,13 @@ const applySpoolAdjustments = async (deviceId: string, adjustments: unknown) => 
   }
 };
 
-const deductMaterialStockFromJobUsage = async (jobId: string, materialGrams: number) => {
+const deductMaterialStockFromJobUsage = async (jobId: string, materialGrams: number, workspaceId: string) => {
   if (materialGrams <= 0) return;
 
-  const job = await prisma.job.findUnique({ where: { id: jobId }, include: { materials: true } });
+  const job = await prisma.job.findFirst({
+    where: { id: jobId, workspaceId },
+    include: { materials: { where: { workspaceId } } },
+  });
   if (!job || !job.materials.length) return;
 
   const totalJobMaterialGrams = job.materials.reduce((sum, entry) => sum + Number(entry.usageQuantity || 0), 0);
@@ -174,8 +186,13 @@ const deductMaterialStockFromJobUsage = async (jobId: string, materialGrams: num
     const share = Number(entry.usageQuantity || 0) / totalJobMaterialGrams;
     const deduction = materialGrams * share;
 
+    const material = await prisma.material.findFirst({
+      where: { id: entry.materialId, workspaceId },
+      select: { id: true },
+    });
+    if (!material) continue;
     await prisma.material.update({
-      where: { id: entry.materialId },
+      where: { id: material.id },
       data: {
         stockLevel: {
           decrement: Math.max(0, deduction),
@@ -185,9 +202,10 @@ const deductMaterialStockFromJobUsage = async (jobId: string, materialGrams: num
   }
 };
 
-const getDashboardPayload = async () => {
+const getDashboardPayload = async (workspaceId: string) => {
   const [devices, latestStatuses, openFailures, maintenance, events, spools] = await Promise.all([
     prisma.bambuDevice.findMany({
+      where: { workspaceId },
       orderBy: { name: "asc" },
       select: {
         id: true,
@@ -201,6 +219,7 @@ const getDashboardPayload = async () => {
       },
     }),
     prisma.bambuMachineStatus.findMany({
+      where: { workspaceId },
       orderBy: { reportedAt: "desc" },
       take: 12,
       select: {
@@ -235,7 +254,7 @@ const getDashboardPayload = async () => {
       },
     }),
     prisma.bambuFailureLog.findMany({
-      where: { isResolved: false },
+      where: { workspaceId, isResolved: false },
       orderBy: { createdAt: "desc" },
       take: 20,
       select: {
@@ -265,6 +284,7 @@ const getDashboardPayload = async () => {
       },
     }),
     prisma.bambuMaintenancePrediction.findMany({
+      where: { workspaceId },
       orderBy: [{ riskLevel: "desc" }, { component: "asc" }],
       select: {
         id: true,
@@ -285,6 +305,7 @@ const getDashboardPayload = async () => {
       },
     }),
     prisma.bambuEvent.findMany({
+      where: { workspaceId },
       orderBy: { createdAt: "desc" },
       take: 30,
       select: {
@@ -311,6 +332,7 @@ const getDashboardPayload = async () => {
       },
     }),
     prisma.bambuSpoolInventory.findMany({
+      where: { workspaceId },
       orderBy: [{ deviceId: "asc" }, { slotName: "asc" }],
       take: 24,
       select: {
@@ -342,22 +364,25 @@ const getDashboardPayload = async () => {
   };
 };
 
-router.get("/dashboard", async (_req, res) => {
-  if (dashboardCache && dashboardCache.expiresAt > Date.now()) {
-    return res.json(dashboardCache.payload);
+router.get("/dashboard", async (req, res) => {
+  const workspaceId = req.auth!.workspaceId;
+  const cached = dashboardCache.get(workspaceId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return res.json(cached.payload);
   }
 
-  const payload = await getDashboardPayload();
-  dashboardCache = {
+  const payload = await getDashboardPayload(workspaceId);
+  dashboardCache.set(workspaceId, {
     payload,
     expiresAt: Date.now() + DASHBOARD_CACHE_TTL_MS,
-  };
+  });
 
   res.json(payload);
 });
 
-router.get("/status", async (_req, res) => {
+router.get("/status", async (req, res) => {
   const statuses = await prisma.bambuMachineStatus.findMany({
+    where: { workspaceId: req.auth!.workspaceId },
     orderBy: { reportedAt: "desc" },
     take: 50,
     include: { device: true, job: true },
@@ -375,7 +400,7 @@ router.post("/ingest/status", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE)
     return res.status(400).json({ error: "serial is required" });
   }
 
-  const job = await resolveJobByPayload(payload);
+  const job = await resolveJobByPayload(payload, workspaceId);
   const amsSlots = Array.isArray(payload.amsSlots) ? payload.amsSlots : [];
 
   await prisma.bambuMachineStatus.create({
@@ -437,7 +462,7 @@ router.post("/ingest/status", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE)
   }
 
   await updateMaintenancePredictions(device.id, workspaceId);
-  invalidateDashboardCache();
+  invalidateDashboardCache(workspaceId);
 
   res.status(201).json({ ingested: true, deviceId: device.id, jobId: job?.id || null });
 });
@@ -451,7 +476,7 @@ router.post("/ingest/event", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE),
     return res.status(400).json({ error: "serial is required" });
   }
 
-  const job = await resolveJobByPayload(payload);
+  const job = await resolveJobByPayload(payload, workspaceId);
   const eventType = String(payload.eventType || "UNKNOWN").trim() || "UNKNOWN";
   const runtimeMinutes = Number(payload.runtimeMinutes || 0);
   const materialGrams = Number(payload.materialGrams || 0);
@@ -467,7 +492,7 @@ router.post("/ingest/event", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE),
     },
   });
 
-  await updateJobStatusByEvent(job?.id || null, eventType);
+  await updateJobStatusByEvent(job?.id || null, eventType, workspaceId);
 
   if (runtimeMinutes > 0 || materialGrams > 0) {
     await prisma.bambuUsageLog.create({
@@ -492,7 +517,7 @@ router.post("/ingest/event", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE),
   }
 
   if (job?.id && materialGrams > 0) {
-    await deductMaterialStockFromJobUsage(job.id, materialGrams);
+    await deductMaterialStockFromJobUsage(job.id, materialGrams, workspaceId);
   }
 
   if (String(eventType).toUpperCase() === "PRINT_FAILED") {
@@ -519,9 +544,9 @@ router.post("/ingest/event", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE),
     }
   }
 
-  await applySpoolAdjustments(device.id, payload.spoolAdjustments);
+  await applySpoolAdjustments(device.id, payload.spoolAdjustments, workspaceId);
   await updateMaintenancePredictions(device.id, workspaceId);
-  invalidateDashboardCache();
+  invalidateDashboardCache(workspaceId);
 
   res.status(201).json({ ingested: true, deviceId: device.id, jobId: job?.id || null, eventType });
 });
@@ -582,7 +607,7 @@ router.post("/simulate/tick", requirePermission(PERMISSIONS.INTEGRATIONS_MANAGE)
   }
 
   await updateMaintenancePredictions(device.id, workspaceId);
-  invalidateDashboardCache();
+  invalidateDashboardCache(workspaceId);
   res.status(201).json({ simulated: true, deviceId: device.id, progressPct });
 });
 

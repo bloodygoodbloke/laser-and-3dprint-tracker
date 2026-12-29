@@ -44,6 +44,14 @@ export const storedNameFromPath = (filePath: string | null | undefined): string 
   return name && !name.includes("/") ? name : null;
 };
 
+export const fileAssetIdFromPath = (filePath: string | null | undefined): string | null => {
+  const name = String(filePath || "").trim();
+  if (!name.startsWith(STORED_FILE_URL_PREFIX)) return null;
+  const routeName = name.slice(STORED_FILE_URL_PREFIX.length);
+  if (!/^[a-f0-9-]{16,}\.[a-z0-9]+$/i.test(routeName)) return null;
+  return routeName.slice(0, routeName.lastIndexOf("."));
+};
+
 /** Returns the filePath values that are absent from storage, or null when storage cannot be listed. */
 export const findMissingStoredFiles = async (filePaths: Array<string | null | undefined>): Promise<string[] | null> => {
   const referenced = filePaths.filter((value): value is string => Boolean(value && String(value).trim()));

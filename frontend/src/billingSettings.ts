@@ -142,17 +142,19 @@ export const normalizeBillingSettingsForUi = (settings: Partial<BillingSettings>
   },
 });
 
-export const saveBillingSettingsToLocalBackup = (settingsToCache: BillingSettings) => {
+const localBackupKey = (workspaceId: string) => `${BILLING_LOCAL_STORAGE_KEY}:${workspaceId}`;
+
+export const saveBillingSettingsToLocalBackup = (settingsToCache: BillingSettings, workspaceId: string) => {
   try {
-    window.localStorage.setItem(BILLING_LOCAL_STORAGE_KEY, JSON.stringify(settingsToCache));
+    window.localStorage.setItem(localBackupKey(workspaceId), JSON.stringify(settingsToCache));
   } catch (_error) {
     // Ignore storage failures (private mode/quota limits).
   }
 };
 
-export const readBillingSettingsFromLocalBackup = (): BillingSettings | null => {
+export const readBillingSettingsFromLocalBackup = (workspaceId: string): BillingSettings | null => {
   try {
-    const raw = window.localStorage.getItem(BILLING_LOCAL_STORAGE_KEY);
+    const raw = window.localStorage.getItem(localBackupKey(workspaceId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<BillingSettings>;
     return normalizeBillingSettingsForUi(parsed || {});

@@ -3,8 +3,9 @@ import prisma from "../prisma.js";
 
 const router = Router();
 
-router.get("/templates", async (_req, res) => {
+router.get("/templates", async (req, res) => {
   const templates = await prisma.estimateTemplate.findMany({
+    where: { workspaceId: req.auth!.workspaceId },
     orderBy: [{ lastUsedAt: "desc" }, { updatedAt: "desc" }],
   });
   res.json(templates);
@@ -38,8 +39,10 @@ router.put("/templates/:id", async (req, res) => {
   const payload = req.body || {};
 
   try {
+    const existing = await prisma.estimateTemplate.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });
+    if (!existing) return res.status(404).json({ error: "Estimate template not found" });
     const updated = await prisma.estimateTemplate.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         name: payload.name !== undefined ? String(payload.name || "").trim() || "Untitled estimate" : undefined,
         sourceUrl: payload.sourceUrl !== undefined ? String(payload.sourceUrl || "") : undefined,
@@ -65,7 +68,9 @@ router.put("/templates/:id", async (req, res) => {
 router.delete("/templates/:id", async (req, res) => {
   const { id } = req.params;
   try {
-    await prisma.estimateTemplate.delete({ where: { id } });
+    const existing = await prisma.estimateTemplate.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });
+    if (!existing) return res.status(404).json({ error: "Estimate template not found" });
+    await prisma.estimateTemplate.delete({ where: { id: existing.id } });
     res.status(204).send();
   } catch (_error) {
     res.status(404).json({ error: "Estimate template not found" });

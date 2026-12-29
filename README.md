@@ -129,7 +129,7 @@ If the UI appears unresponsive, verify both ports are listening (`4000` and `517
 - Open bugs and feature requests are tracked in GitHub Issues (see `docs/github-issues.md`).
 - Implemented features and completed bug fixes are tracked in `docs/implementation-log.md`.
 - Release notes are tracked in `docs/CHANGELOG.md`.
-- Sign-in, super admin and user access setup is in `docs/authentication.md`.
+- Sign-in, workspace invitation and user access setup is in `docs/authentication.md`. Owners create one-time invitation links from **Admin > Workspace access**; recipients sign in with the invited email and explicitly accept or decline.
 
 **Tracker workflow commands**
 - Validate tracker consistency: `node scripts/check-tracker-consistency.js`

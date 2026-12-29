@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import prisma from "../prisma.js";
 import { uploadSingleFile } from "../upload.js";
 import { storage, contentTypeForName, STORED_FILE_URL_PREFIX } from "../storage/index.js";
 import { UploadValidationError, validateUploadedFile } from "../uploadValidation.js";
 import { normalizeStoredMinutes } from "../printTime.js";
 import { parseSupportedModelUrl, resolveSourceImageUrl } from "./model-metadata.js";
+import { requireWorkspaceRecords, WorkspaceAccessError } from "../workspaceScope.js";
 
 const router = Router();
 const findCustomerId = async (workspaceId: string, value: unknown) => {
@@ -43,8 +45,8 @@ const JOB_NUMBER_PATTERN = /^JOB-(\d+)$/;
 const formatJobNumber = (n: number) => `JOB-${String(n).padStart(4, "0")}`;
 
 // Next number is one above the highest existing JOB-####, so deleting jobs never causes a collision.
-const getNextJobSequence = async () => {
-  const existing = await prisma.job.findMany({ where: { jobNumber: { startsWith: "JOB-" } }, select: { jobNumber: true } });
+const getNextJobSequence = async (workspaceId: string) => {
+  const existing = await prisma.job.findMany({ where: { workspaceId, jobNumber: { startsWith: "JOB-" } }, select: { jobNumber: true } });
   return existing.reduce((max, row) => {
     const match = JOB_NUMBER_PATTERN.exec(row.jobNumber);
     return match ? Math.max(max, Number(match[1])) : max;
@@ -73,8 +75,14 @@ const isBillingSettingsCompatibilityError = (error: unknown) => {
   );
 };
 
-router.get("/", async (_req, res) => {
-  const jobs = await prisma.job.findMany({ include: { materials: { include: { material: true } }, cost: true } });
+router.get("/", async (req, res) => {
+  const jobs = await prisma.job.findMany({
+    where: { workspaceId: req.auth!.workspaceId },
+    include: {
+      materials: { where: { workspaceId: req.auth!.workspaceId }, include: { material: true } },
+      cost: true,
+    },
+  });
   res.json(jobs);
 });
 
@@ -83,6 +91,12 @@ router.post("/", async (req, res) => {
   const { name, customer, machineType, estTimeMinutes, machineRunTimeMinutes, setupTimeMinutes, postProcessingMinutes, labourTimeMinutes, itemCount, status, jobNumber, materials = [] } = req.body;
   const customerId = await findCustomerId(workspaceId, customer);
   const { isRush, isSetupFee, isDelivery, setupFee, deliveryCharge, paymentStatus, depositPaidAmount, dueDate, queuePosition, qaChecklist, qaPassed, reworkCost, reworkNotes, failureReason, failureWasteGrams, failureCost, sourceUrl } = req.body;
+  try {
+    await requireWorkspaceRecords("material", materials.map((entry: any) => entry.materialId), workspaceId);
+  } catch (error) {
+    if (error instanceof WorkspaceAccessError) return res.status(400).json({ error: "One or more materials are invalid for this workspace." });
+    throw error;
+  }
 
   let normalizedEstTime: number;
   let normalizedRunTime: number;
@@ -164,7 +178,7 @@ router.post("/", async (req, res) => {
     if (suppliedJobNumber) {
       job = await createWithData(buildBaseData(suppliedJobNumber));
     } else {
-      let sequence = await getNextJobSequence();
+      let sequence = await getNextJobSequence(workspaceId);
       for (let attempt = 0; !job; attempt += 1) {
         try {
           job = await createWithData(buildBaseData(formatJobNumber(sequence)));
@@ -188,6 +202,7 @@ router.post("/", async (req, res) => {
 
 router.post('/:id/upload', uploadSingleFile, async (req, res) => {
   const id = String(req.params.id || "");
+  const workspaceId = req.auth!.workspaceId;
   if (!req.file) return res.status(400).json({ error: "Choose a file to upload." });
 
   let extension: string;
@@ -198,24 +213,55 @@ router.post('/:id/upload', uploadSingleFile, async (req, res) => {
     throw error;
   }
 
-  const existingJob = await prisma.job.findUnique({ where: { id }, select: { id: true } });
+  const existingJob = await prisma.job.findFirst({
+    where: { id, workspaceId },
+    select: { id: true, fileAsset: true },
+  });
   if (!existingJob) return res.status(404).json({ error: "Job not found." });
 
-  const filename = `${randomUUID()}${extension}`;
-  const publicPath = `${STORED_FILE_URL_PREFIX}${filename}`;
+  const assetId = existingJob.fileAsset?.id || randomUUID();
+  const storageKey = `workspaces/${workspaceId}/files/${assetId}/${randomUUID()}${extension}`;
+  const publicPath = `${STORED_FILE_URL_PREFIX}${assetId}${extension}`;
+  const checksum = createHash("sha256").update(req.file.buffer).digest("hex");
+  const oldStorageKey = existingJob.fileAsset?.storageKey;
 
   try {
-    await storage.put(filename, req.file.buffer, contentTypeForName(filename));
+    await storage.put(storageKey, req.file.buffer, contentTypeForName(storageKey));
   } catch (error) {
     console.error(`[storage] upload to ${storage.provider} (${storage.location}) failed`, error);
     return res.status(502).json({ error: "The file could not be saved to storage." });
   }
   try {
-    const job = await prisma.job.update({ where: { id }, data: { filePath: publicPath } });
+    const job = await prisma.$transaction(async (tx) => {
+      await tx.fileAsset.upsert({
+        where: { jobId: existingJob.id },
+        update: {
+          storageKey,
+          originalName: req.file!.originalname,
+          contentType: contentTypeForName(storageKey),
+          sizeBytes: req.file!.size,
+          checksum,
+        },
+        create: {
+          id: assetId,
+          workspaceId,
+          jobId: existingJob.id,
+          storageKey,
+          originalName: req.file!.originalname,
+          contentType: contentTypeForName(storageKey),
+          sizeBytes: req.file!.size,
+          checksum,
+        },
+      });
+      return tx.job.update({ where: { id: existingJob.id }, data: { filePath: publicPath } });
+    });
+    if (oldStorageKey && oldStorageKey !== storageKey) {
+      await storage.delete(oldStorageKey).catch((cleanupError) => console.error("[storage] old file cleanup failed", cleanupError));
+    }
     console.log(`[storage] job ${id} now references ${publicPath}`);
     return res.json(job);
   } catch (error) {
-    await storage.delete(filename).catch((cleanupError) => console.error("[storage] cleanup failed", cleanupError));
+    await storage.delete(storageKey).catch((cleanupError) => console.error("[storage] cleanup failed", cleanupError));
     if ((error as { code?: string } | null)?.code === "P2025") {
       return res.status(404).json({ error: "Job not found." });
     }
@@ -230,7 +276,7 @@ const missCacheDays = () => Math.max(Number(process.env.SOURCE_IMAGE_MISS_CACHE_
 
 router.post("/:id/source-image", async (req, res) => {
   const id = String(req.params.id);
-  const job = await prisma.job.findUnique({ where: { id } });
+  const job = await prisma.job.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });
   if (!job) return res.status(404).json({ error: "Job not found" });
 
   const sourceUrl = String(job.sourceUrl || "").trim();
@@ -257,7 +303,7 @@ router.post("/:id/source-image", async (req, res) => {
   }
 
   const updated = await prisma.job.update({
-    where: { id },
+    where: { id: job.id },
     data: { sourceImageUrl: imageUrl, sourceImageCheckedAt: new Date(), sourceImageForUrl: sourceUrl },
   });
   return res.json({ imageUrl: updated.sourceImageUrl || null, refreshed: true, checkedAt: updated.sourceImageCheckedAt });
@@ -265,8 +311,8 @@ router.post("/:id/source-image", async (req, res) => {
 
 router.get("/:id", async (req, res) => {
   const { id } = req.params;
-  const job = await prisma.job.findUnique({
-    where: { id },
+  const job = await prisma.job.findFirst({
+    where: { id, workspaceId: req.auth!.workspaceId },
     include: { materials: { include: { material: true } }, cost: true },
   });
 
@@ -292,7 +338,7 @@ router.put("/:id", async (req, res) => {
   }
 
   try {
-    const previousJob = await prisma.job.findUnique({ where: { id } });
+    const previousJob = await prisma.job.findFirst({ where: { id, workspaceId: req.auth!.workspaceId } });
     if (!previousJob) {
       return res.status(404).json({ error: "Job not found" });
     }
@@ -300,7 +346,8 @@ router.put("/:id", async (req, res) => {
       ? previousJob.customerId
       : await findCustomerId(req.auth!.workspaceId, customer);
 
-    await prisma.jobMaterial.deleteMany({ where: { jobId: id } });
+    await requireWorkspaceRecords("material", materials.map((entry: any) => entry.materialId), req.auth!.workspaceId);
+    await prisma.jobMaterial.deleteMany({ where: { jobId: id, workspaceId: req.auth!.workspaceId } });
 
     const normalizedSetup = Number(setupTimeMinutes ?? 0);
     const normalizedPost = Number(postProcessingMinutes ?? 0);
@@ -350,7 +397,7 @@ router.put("/:id", async (req, res) => {
     let job;
     try {
       job = await prisma.job.update({
-        where: { id },
+        where: { id: previousJob.id },
         data: baseData,
         include: { materials: { include: { material: true } }, cost: true },
       });
@@ -360,7 +407,7 @@ router.put("/:id", async (req, res) => {
       }
       const fallbackNotes = [String(reworkNotes || ""), sourceUrl ? `Source URL: ${String(sourceUrl)}` : ""].filter(Boolean).join("\n");
       job = await prisma.job.update({
-        where: { id },
+        where: { id: previousJob.id },
         data: { ...baseData, reworkNotes: fallbackNotes } as any,
         include: { materials: { include: { material: true } }, cost: true },
       });
@@ -412,12 +459,22 @@ router.delete("/:id", async (req, res) => {
   const { id } = req.params;
 
   try {
+    const existing = await prisma.job.findFirst({
+      where: { id, workspaceId: req.auth!.workspaceId },
+      include: { fileAsset: true },
+    });
+    if (!existing) return res.status(404).json({ error: "Job not found or could not be deleted" });
     // Delete dependent records first because JobMaterial and JobCost relations are restrictive.
     await prisma.$transaction(async (tx) => {
-      await tx.jobMaterial.deleteMany({ where: { jobId: id } });
-      await tx.jobCost.deleteMany({ where: { jobId: id } });
-      await tx.job.delete({ where: { id } });
+      await tx.jobMaterial.deleteMany({ where: { jobId: id, workspaceId: req.auth!.workspaceId } });
+      await tx.jobCost.deleteMany({ where: { jobId: id, workspaceId: req.auth!.workspaceId } });
+      await tx.job.delete({ where: { id: existing.id } });
     });
+    if (existing.fileAsset) {
+      await storage.delete(existing.fileAsset.storageKey).catch((cleanupError) => {
+        console.error("[storage] deleted job file cleanup failed", cleanupError);
+      });
+    }
     res.status(204).send();
   } catch (error) {
     res.status(404).json({ error: "Job not found or could not be deleted" });
@@ -430,7 +487,10 @@ router.post('/:id/calculate-cost', async (req, res) => {
 
   let settings: any = null;
   try {
-    const billingSettings = await prisma.billingSetting.findMany();
+    const billingSettings = await prisma.billingSetting.findMany({
+      where: { workspaceId: req.auth!.workspaceId },
+      take: 1,
+    });
     settings = billingSettings[0] || null;
   } catch (error) {
     if (!isBillingSettingsCompatibilityError(error)) {
@@ -456,7 +516,10 @@ router.post('/:id/calculate-cost', async (req, res) => {
   const DEPRECIATION_HOURS = settings?.depreciationHours ?? 0;
 
   try {
-    const job = await prisma.job.findUnique({ where: { id }, include: { materials: { include: { material: true } } } });
+    const job = await prisma.job.findFirst({
+      where: { id, workspaceId: req.auth!.workspaceId },
+      include: { materials: { where: { workspaceId: req.auth!.workspaceId }, include: { material: true } } },
+    });
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
     const mode = payload.mode || '3d';
@@ -566,7 +629,7 @@ router.post('/:id/calculate-cost', async (req, res) => {
       : 0;
     const customerCharge = subtotalWithMinimum + quoteRoundingAmount;
 
-    const existing = await prisma.jobCost.findUnique({ where: { jobId: id } });
+    const existing = await prisma.jobCost.findFirst({ where: { jobId: id, workspaceId: req.auth!.workspaceId } });
 
     if (existing) {
       await prisma.jobCost.update({

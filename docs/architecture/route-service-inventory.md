@@ -1,8 +1,8 @@
 # MakerFlow tenant-sensitive route and service inventory
 
-Status: proposed for #80.
+Status: #80 inventory complete; #84 route/service ownership implementation is complete for database records. Uploaded-file metadata/authorization (#85) and final backup recovery evidence remain separate.
 
-All listed `/api` routes are currently behind the authentication gate mounted in `backend/src/index.ts:43-59`. That proves identity only. Except for the access-admin subset, no route currently enforces a workspace-specific permission matrix or a tenant predicate. `req.auth.workspaceId` is generated from the user's oldest membership in `backend/src/auth.ts:45-64`.
+All listed `/api` routes are behind the authentication gate. Database routes now derive `req.auth.workspaceId` from a server-validated active membership and scope tenant-owned reads/writes to it. The route/service inventory remains the coverage checklist for later file and integration work.
 
 ## Route inventory
 
@@ -11,11 +11,12 @@ All listed `/api` routes are currently behind the authentication gate mounted in
 | Route | Current data access and risk | Required enforcement point | Work |
 | --- | --- | --- | --- |
 | `GET /api/me` (`access.ts:13`) | Reads current auth's workspace, but there is no workspace selection/list contract | Resolve current user; return memberships without leaking other users/workspaces; require a valid selected membership for tenant mode | #81, #86 |
-| `GET /api/access` (`access.ts:25`) | Global user list leaks identities beyond the active workspace; super-admin email gate | Workspace owner operation; list only active/pending membership data for that workspace, plus safe invite states; platform access separate | #82, #83 |
-| `POST /api/access/invites` (`access.ts:52`) | Email invite is globally unique and `role` is weakly validated | Permission at service entry; normalized workspace-scoped email; token digest/expiry; rate limit and audit | #82, #83 |
-| `DELETE /api/access/invites/:id` (`access.ts:69`) | Correctly includes current workspace in delete, but no workspace role beyond super-admin | Owner permission; `{id,workspaceId}`; single-use cancellation audit | #82, #83 |
-| `POST /api/access/users/:id/approve` (`access.ts:74`) | Looks up global user first; then membership upsert. Pending user listing is global | Owner permission; user/invite evidence; last-owner/role transition rules; atomic audit | #82, #83 |
-| `DELETE /api/access/users/:id/membership` (`access.ts:88`) | Prevents only self/super-admin removal and deletes by workspace | Owner permission; cannot remove/demote last owner; revocation invalidates subsequent requests; audit | #81, #83 |
+| `GET /api/access` (`access.ts`) | Must list only members and invitations for the selected workspace | Owner permission; active memberships and safe invite state only | #82 implemented |
+| `POST /api/access/invites` (`access.ts`) | Invitation creation must be workspace-scoped and cannot elevate roles | Owner permission; normalized `(workspaceId,email)` uniqueness; 256-bit single-use token with stored digest, expiry and rate limit | #82 implemented |
+| `POST /api/access/invites/accept` and `/decline` | An untrusted token must not select a workspace or role | Identity-authenticated token lookup; exact email match; atomic single-use transition; generic errors and rate limits | #82 implemented |
+| `POST /api/access/invites/:id/resend` and `DELETE /.../:id` | Old invitation tokens must not remain valid | Owner permission; token rotation or invalidation scoped to `{id,workspaceId}` | #82 implemented |
+| `POST /api/access/users/:id/approve` (`access.ts`) | Role changes must not bypass the last-owner rule | Owner permission; active-member update; atomic last-owner check and audit | #82/#83 implemented |
+| `DELETE /api/access/users/:id/membership` (`access.ts`) | Removal must invalidate later requests and preserve evidence | Owner permission; cannot remove self/last Owner; state transition plus audit | #82/#83 implemented |
 
 ### Jobs, costing and files
 
@@ -23,13 +24,13 @@ All listed `/api` routes are currently behind the authentication gate mounted in
 | --- | --- | --- | --- |
 | `GET /api/jobs` (`jobs.ts:62`) | Global list with materials/cost | Query `workspaceId`; index list ordering | #84 |
 | `POST /api/jobs` (`jobs.ts:67`) | Creates global job; sequence is globally computed; foreign material IDs accepted | Trusted workspace on create; workspace sequence generation; validate every material in active workspace | #84 |
-| `POST /api/jobs/:id/upload` (`jobs.ts:169`) | Finds job by global ID, writes flat blob, then updates job | `{id,workspaceId}` before upload; `FileAsset` service and partitioned key; cleanup is workspace-scoped | #85, #84 |
+| `POST /api/jobs/:id/upload` (`jobs.ts`) | Upload must authorize the job and retain one workspace-owned asset | `{id,workspaceId}` before upload; `FileAsset` metadata and `workspaces/<id>/files/` key; replacement cleanup | #85 implemented |
 | `POST /api/jobs/:id/source-image` (`jobs.ts:211`) | Global job lookup, external fetch and cache update | `{id,workspaceId}`; SSRF checks remain; cache/write scoped to job | #84 |
 | `GET /api/jobs/:id` (`jobs.ts:246`) | Global detail with materials/cost | `{id,workspaceId}` and same-workspace nested includes | #84 |
 | `PUT /api/jobs/:id` (`jobs.ts:260`) | Global job; deletes/recreates JobMaterial by job ID; accepts foreign material IDs; logs billing audit globally | Service transaction scoped by workspace; validate job/material; audit same workspace; enforce permission | #84, #83 |
 | `DELETE /api/jobs/:id` (`jobs.ts:384`) | Global dependent delete and job delete | `{id,workspaceId}`; delete/cleanup of owned file and nested rows in transaction | #84, #85 |
 | `POST /api/jobs/:id/calculate-cost` (`jobs.ts:400`) | Selects arbitrary first billing setting and globally fetches job/materials, then writes cost | Resolve job and exactly one BillingSetting in workspace; scoped materials; workspace permission and idempotent upsert | #84, #83 |
-| `GET /uploads/:name` (`index.ts:61`) | Any authenticated user can request any valid flat filename | Resolve asset metadata by opaque ID; scope by `workspaceId`; never authorize raw storage name; short-lived signed URL optional | #85 |
+| `GET /uploads/:name` (`routes/files.ts`) | Raw filenames must never authorize access | Resolve opaque asset ID plus active `workspaceId`; 404 for guessed or foreign assets | #85 implemented |
 
 ### Materials
 
@@ -131,14 +132,24 @@ These routes do not persist tenant data in the current code, but still require a
 | --- | --- | --- |
 | `auth.resolveMemberFromDatabase` (`backend/src/auth.ts`) | Must resolve one active membership and reject ambiguous selection | #81 implemented selector validation, workspace listing and active-membership lifecycle; role and permissions come from the current membership |
 | `getBootstrapWorkspace` (`backend/src/auth.ts`) | Initial-owner bootstrap becomes ambiguous when multiple workspaces exist | Intentionally fails closed outside a single-workspace bootstrap; normal requests never use it for selection |
-| `storage/*` (`storage/index.ts`, providers) | Flat names and whole-store list; provider interface cannot express tenant metadata | Extend keying/metadata in #85; do not expose `list()` to normal workspace services |
-| `findMissingStoredFiles` / `reconcileJobFiles` (`storage/index.ts:48-63`, `admin.ts:125-136`) | Lists/checks/clears globally | Scope to active-workspace `FileAsset` set |
+| `storage/*` (`storage/index.ts`, providers) | Storage bytes require metadata ownership | Hierarchical safe keys plus `FileAsset`; normal reads require metadata |
+| `reconcileJobFiles` / `/api/admin/storage/check` | File checks must not expose another workspace | Active-workspace `FileAsset` checks, own-prefix orphan reporting and legacy unscoped reporting |
 | Bambu dashboard cache (`bambu.ts:7-10,342-352`) | Cross-request cache is process-global | Key by workspace or remove; never cache a response before tenant context is resolved |
 | job sequence helper (`jobs.ts:29-37`) | Global `jobNumber` scan and race retry | Workspace-scoped sequence strategy with concurrency-safe uniqueness |
 | frontend fetch wrapper (`frontend/src/auth.ts`) | A stale or ambiguous selector must not silently choose a tenant | #81 persists an explicit `X-Workspace-Id`, clears stale selection, and presents workspace selection |
 | frontend billing local cache (`frontend/src/billingSettings.ts:8,143-151`) | A global browser key can cross workspace switch | Namespace by user/workspace or remove |
 | frontend reports/invoices/CSV (`App.tsx`, report and invoice components) | Derived files inherit whatever the API returns | Must consume scoped API only; tests must detect A/B data bleed |
 | Prisma client (`backend/src/prisma.ts`) | No query extension/service guard prevents missing predicates | Add a scoped repository boundary or extension that requires context; verify no route bypass |
+
+## #84 ownership evidence
+
+- Jobs, materials, customers, suppliers/purchases, estimate templates, billing settings/audit, Bambu devices/telemetry and admin backup/export paths now apply active-workspace predicates.
+- Job creation validates every material relationship in the active workspace. Bambu callbacks validate job/device references; cross-workspace job IDs are ignored and never linked.
+- Admin exports include only active-workspace records, and restore/delete/seed operations affect only that workspace.
+- `Job.jobNumber`, `BambuDevice.serial` and billing settings use workspace-scoped uniqueness.
+- Database triggers reject null ownership, cross-workspace child relations and attempts to move owned records to another workspace.
+- `scripts/workspace-isolation.test.js` directly exercises two workspaces and fails on guessed IDs, foreign relationships, cross-workspace exports/restores and duplicate-scope violations.
+- #85 adds `FileAsset`, opaque-ID download authorization, workspace-partitioned storage keys, scoped replacement/deletion, safe restore metadata and legacy-reference migration.
 
 ## Complete coverage gate
 
